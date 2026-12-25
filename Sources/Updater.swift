@@ -88,7 +88,7 @@ final class Updater: ObservableObject {
     }
     private func download(_ u: URL) async throws -> URL {
         let (file, r) = try await web.download(from: u)
-        guard (r as? HTTPURLResponse)?.statusCode == 200 else { throw Failure(message: "설치 파일을 내려받지 못했습니다.") }
+        guard (r as? HTTPURLResponse)?.statusCode == 200 else { try? FileManager.default.removeItem(at: file); throw Failure(message: "설치 파일을 내려받지 못했습니다.") }
         return file
     }
 

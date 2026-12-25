@@ -24,6 +24,14 @@ def prompt(i, s, text):
             options=[dict(optionId='yes', name='Allow', kind='allow_once'), dict(optionId='no', name='Deny', kind='reject_once')]))
         o = r['outcome']; say(s, '결과 ' + (o.get('optionId') or o['outcome']))
         update(s, 'tool_call_update', toolCallId='t1', status='completed'); return rpc.send(id=i, result=dict(stopReason='end_turn'))
+    if text.startswith('도구'):                                       # '도구 7'은 일곱 번, '도구 0'은 멈추라고 할 때까지. '도구를 100번 써서…'는 앱이 멈추고 정리하라는 말
+        wrap = text.startswith('도구를 '); n = 0 if wrap else int(text[3:]); k = 0
+        if wrap and not flag('stubborn'): say(s, '정리함'); return rpc.send(id=i, result=dict(stopReason='end_turn'))
+        while (not n or k < n) and not stop.is_set():
+            k += 1; t = f'{i}-{k}'; update(s, 'tool_call', toolCallId=t, title=f'terminal: 확인 {k}', status='pending'); time.sleep(.002); update(s, 'tool_call_update', toolCallId=t, status='completed')
+        log('hermes', tools=k)
+        if flag('numb') and stop.is_set(): return                      # 멈추기는 하는데 답하지 않는다
+        say(s, 'Operation interrupted.' if stop.is_set() else f'도구 {k}번 씀'); return rpc.send(id=i, result=dict(stopReason='cancelled' if stop.is_set() else 'end_turn'))
     a = reply(text, past); past.append(text); save('hermes', saved)
     for n in range(0, len(a), 12):
         if stop.is_set(): return rpc.send(id=i, result=dict(stopReason='cancelled'))

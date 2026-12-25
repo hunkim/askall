@@ -40,6 +40,7 @@ final class AgentEngine: ObservableObject {
     @Published private(set) var signedIn = Settings.store.bool(forKey: "solarSignedIn")      // 지난번에 확인한 것
     @Published private(set) var needsLogin = false      // 로그인해야 답할 수 있다. 로그인하면 못 보낸 질문을 보낸다
     @Published private(set) var missing = false         // 프로그램이 설치되어 있지 않다
+    @Published private(set) var tired = false           // Hermes: 도구를 한도까지 써서 멈췄다. 이어서 할지는 사람이 정한다
     @Published private(set) var hasKey = true           // SolarWorks: 로그인하지 않아도 쓸 수 있는 Upstage 키가 있다
 
     private var leaving: Task<Void, Never>?          // 끄기 시작한 프로그램이 다 끝날 때까지
@@ -108,7 +109,7 @@ final class AgentEngine: ObservableObject {
         stop()
         if !question.isEmpty { history.append(Turn(question: question, answer: answer, tools: tools, files: files, status: status, failed: phase == .failed, elapsed: elapsed)) }
         let id = runID, started = Date()
-        question = q; text = ""; answer = ""; tools = []; files = []; status = "생각하는 중…"; elapsed = nil; breakBeforeText = false; accepting = false; forgot = false
+        question = q; text = ""; answer = ""; tools = []; files = []; status = "생각하는 중…"; elapsed = nil; breakBeforeText = false; accepting = false; forgot = false; tired = false
         phase = .running
         Task {
             do { if kind == .solar { try await askSolar(q, id: id, started: started) } else { try await askHermes(q, id: id, started: started) } }
@@ -134,7 +135,7 @@ final class AgentEngine: ObservableObject {
         stop()
         closeSession()
         history = []; question = ""; text = ""; answer = ""; tools = []; files = []; status = ""; elapsed = nil; phase = .idle
-        needsLogin = false
+        needsLogin = false; tired = false
         readModel()
     }
 
@@ -161,10 +162,28 @@ final class AgentEngine: ObservableObject {
         }
         accepting = true; prompting += 1
         defer { prompting -= 1 }
-        let r = try await h.call("session/prompt", ["sessionId": session!, "prompt": [["type": "text", "text": q]]])
+        func prompt(_ t: String) async throws -> String { try await h.call("session/prompt", ["sessionId": session!, "prompt": [["type": "text", "text": t]]])["stopReason"] as? String ?? "" }
+        var reason = try await prompt(q)
+        if id == runID, tired { accepting = true; status = "지금까지 한 일을 정리하는 중…"; reason = try await prompt(Self.wrapUp) }
         guard id == runID else { return }
-        if r["stopReason"] as? String == "refusal", text.isEmpty { session = nil }       // Hermes가 모르는 대화다. 다음 질문은 새로 시작한다
-        finish(r["stopReason"] as? String ?? "", since: started)
+        if reason == "refusal", text.isEmpty { session = nil }       // Hermes가 모르는 대화다. 다음 질문은 새로 시작한다
+        finish(reason, since: started)
+    }
+
+    /// 질문 하나에 쓰는 도구의 한도. Hermes는 다른 곳에서 쓰면 설정(max_turns)대로 90번쯤에서 멈추고 한 일을 정리한다.
+    /// ACP에는 그 한도가 걸리지 않아서, 같은 파일을 고치고 확인하는 일을 네 시간 가까이 되풀이한 적이 있다. 그래서 여기서 똑같이 한다.
+    static let enough = 100, goOn = "이어서 해 주세요"
+    private static let wrapUp = "도구를 \(enough)번 써서 여기서 멈췄습니다. 이제 도구를 쓰지 말고, 지금까지 한 일과 남은 일을 짧게 정리해 주세요. 만든 파일은 전체 경로로 적어 주세요. 제가 처음에 물은 언어로 답해 주세요."
+
+    /// 도구를 한도까지 썼으면 멈춘다. 하나가 끝난 때에 멈춘다(여럿을 한꺼번에 불렀으면 다음 것이 막 시작했을 수 있다). 정리하라고 했는데도 도구를 계속 쓰면 그것도 멈춘다.
+    private func countTools() {
+        guard let s = session, tools.filter({ $0.status == "completed" || $0.status == "failed" }).count >= Self.enough + (tired ? 10 : 0) else { return }
+        tired = true; accepting = false          // 멈추면서 오는 글은 답이 아니다
+        for p in permissions { p.answer(nil) }
+        permissions = []; status = "도구를 \(Self.enough)번 써서 멈추는 중…"
+        helper?.send(["method": "session/cancel", "params": ["sessionId": s]])
+        let id = runID
+        Task { try? await Task.sleep(for: .seconds(15 * Helper.patience)); if id == runID, !accepting, phase == .running { stop() } }          // 멈추라는 말에 답이 없다. 다음 질문에서 새로 켠다
     }
 
     private func askSolar(_ q: String, id: Int, started: Date) async throws {
@@ -429,9 +448,9 @@ final class AgentEngine: ObservableObject {
     private func finish(_ reason: String, since: Date) {
         permissions = []; accepting = false
         for i in tools.indices where tools[i].status == "in_progress" || tools[i].status == "pending" { tools[i].status = "completed" }
-        if text.isEmpty { return fail(!problem.isEmpty ? problem : reason == "end_turn" ? "빈 답변이 왔습니다." : "답변 없이 끝났습니다 (\(reason)).") }
+        if text.isEmpty, !tired { return fail(!problem.isEmpty ? problem : reason == "end_turn" ? "빈 답변이 왔습니다." : "답변 없이 끝났습니다 (\(reason)).") }
         answer = text; phase = .done; elapsed = elapsed ?? Date().timeIntervalSince(since)
-        status = reason != "end_turn" ? "중간에 끝났습니다: " + (problem.isEmpty ? reason : problem) : forgot ? "앞 대화를 불러오지 못해 새 대화로 답했습니다." : ""
+        status = tired ? "도구를 \(Self.enough)번 써서 멈췄습니다. 같은 일을 되풀이하고 있었을 수 있습니다." : reason != "end_turn" ? "중간에 끝났습니다: " + (problem.isEmpty ? reason : problem) : forgot ? "앞 대화를 불러오지 못해 새 대화로 답했습니다." : ""
         let id = runID
         settling = true
         Task {
@@ -529,6 +548,7 @@ final class AgentEngine: ObservableObject {
             if let t = u["title"] as? String { tools[i].title = t }
             if let s = u["status"] as? String { tools[i].status = s }
             if tools.allSatisfy({ $0.status == "completed" || $0.status == "failed" }) { status = "생각하는 중…" }
+            countTools()
         default: break
         }
     }

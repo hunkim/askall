@@ -328,6 +328,12 @@ enum Checks {
         _ = await ask(e, "기억 초록고래"); e.ask("먹통"); await wait(0.5); e.stop()
         check("중지에도 답하지 않으면 다시 켜서 이어 간다", await ask(e, "기억?", 25) == "초록고래", (e.phase, e.answer, e.status))
         _ = await ask(e, "늦은 승인"); check("Hermes가 스스로 거절하면 승인 카드를 치운다", e.answer == "시간이 지나 거절함" && e.permissions.isEmpty, (e.answer, e.permissions.count))
+        _ = await ask(e, "도구 99"); check("도구를 한도 안에서 쓰면 끝까지 한다", e.answer == "도구 99번 씀" && e.tools.count == 99 && !e.tired, (e.answer, e.tools.count, e.tired))
+        _ = await ask(e, "도구 0"); check("한도까지 쓰면 멈추고 한 일을 정리하게 한다", e.phase == .done && e.answer == "정리함" && e.tools.count == AgentEngine.enough && e.tired && e.status.contains("100번 써서 멈췄습니다"), (e.phase, e.answer, e.tools.count, e.status))
+        check("이어서 하면 같은 대화를 이어 간다", await ask(e, "기억?") == "초록고래" && !e.tired && e.history.last?.status.contains("멈췄습니다") == true, (e.answer, e.status))
+        flag("stubborn", true); _ = await ask(e, "도구 0"); check("정리하라고 해도 도구를 계속 쓰면 그만두게 한다", e.phase == .done && e.answer.isEmpty && e.tools.count == AgentEngine.enough + 10 && e.tired, (e.phase, e.answer, e.tools.count, e.status)); flag("stubborn", false)
+        flag("numb", true); _ = await ask(e, "도구 0", 8); check("멈추라는 말에 답이 없으면 기다리지 않는다", e.phase == .idle && e.tools.count == AgentEngine.enough, (e.phase, e.tools.count, e.status)); flag("numb", false)
+        check("그 뒤에도 같은 대화를 이어 간다", await ask(e, "기억?", 25) == "초록고래", (e.phase, e.answer, e.status))
         kill(e.helper!.pid, SIGKILL); await wait(0.3); flag("forget", true)
         check("지난 대화를 불러오지 못하면 알려 준다", await ask(e, "기억?") == "없음" && e.status.contains("새 대화로 답했습니다"), (e.answer, e.status)); flag("forget", false)
         await e.quit(); await two.quit()
@@ -779,10 +785,14 @@ enum Checks {
         func made(_ name: String) -> Updater { Updater(app: app, feed: feed.appendingPathComponent(name + ".json")) { false } }
         let temp = try! FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: app, create: true).deletingLastPathComponent()          // 받은 것을 푸는 곳
         func rooms() -> Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: temp.path)) ?? []) }; let before = rooms()
+        func pages() -> Int {          // 없는 파일을 받으면 놓이는 시험 서버의 안내 글. 이 폴더는 다른 앱도 쓰므로 내용을 보고 센다
+            let t = NSTemporaryDirectory(); return ((try? FileManager.default.contentsOfDirectory(atPath: t)) ?? []).filter { $0.hasPrefix("CFNetworkDownload") && (try? String(contentsOfFile: t + $0, encoding: .utf8))?.contains("Error code: 404") == true }.count
+        }; let left = pages()
         for (name, what, why) in [("broken", "서명한 뒤에 고친 앱", "서명이"), ("adhoc", "서명한 사람을 알 수 없는 앱", "서명이"), ("bare", "서명하지 않은 설치 파일", "서명이"), ("other", "같은 개발자의 다른 앱", "서명이"),
                                   ("older", "이름만 새 버전인 예전 앱", "새롭지 않습니다"), ("future", "이 macOS에서 쓸 수 없는 앱", "macOS 99.0부터"), ("missing", "없는 설치 파일", "내려받지 못했습니다"), ("nowhere", "없는 안내", "확인하지 못했습니다")] {
             let u = made(name); await u.check(); check("받지 않는다: \(what)", u.state == .none && u.staged == nil && u.problem.contains(why), (u.state, u.problem))
         }
+        check("받다 실패한 파일을 남기지 않는다", pages() == left, (left, pages()))
         unsetenv("STRESS_UNNOTARIZED"); let n = made("good"); await n.check(); check("받지 않는다: 공증받지 않은 앱", n.state == .none && n.problem.contains("Apple이 확인하지"), (n.state, n.problem)); setenv("STRESS_UNNOTARIZED", "1", 1)
         let same = made("same"); await same.check(); check("같은 버전이면 받지 않는다", same.state == .none && same.problem.isEmpty, (same.state, same.problem))
 

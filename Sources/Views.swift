@@ -486,6 +486,7 @@ struct AnswerPane: View {
         if !engine.tools.isEmpty { ToolList(tools: engine.tools, tint: service.tint).id(engine.history.count) }
         AnswerBody(service: service, answer: engine.answer, files: engine.files)
         if !engine.status.isEmpty { StatusLine(text: engine.status, failed: engine.phase == .failed, busy: engine.phase == .running && engine.permissions.isEmpty) }
+        if engine.tired, engine.phase != .running { CapsuleButton("이어서 하기", "arrow.forward", "멈춘 데서부터 이어서 합니다") { engine.ask(AgentEngine.goOn) }.padding(.bottom, 8) }
         // 한 번에 하나만 묻는다. 두 장이 함께 있으면 첫 장이 사라진 자리로 다음 장이 올라와, 두 번 누른 손이 보지 못한 것까지 허용한다
         ForEach(engine.permissions.prefix(1)) { p in PermissionCard(permission: p, left: engine.permissions.count - 1) { engine.reply(p, option: $0) }.padding(.bottom, 14).id("card" + p.id) }
         if engine.phase != .running { AnswerFoot(answer: engine.answer, elapsed: engine.elapsed) }
