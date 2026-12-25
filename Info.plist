@@ -23,17 +23,13 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.1.1</string>
+	<string>1.1.2</string>
 	<key>CFBundleVersion</key>
-	<string>13</string>
+	<string>14</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
-	<key>NSHighResolutionCapable</key>
-	<true/>
-	<key>NSHumanReadableCopyright</key>
-	<string>© 2026 Sung Kim</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>SolarWorks, Hermes, Freebuff가 질문에 답하려고 다른 앱을 다룰 때 필요합니다.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
@@ -44,6 +40,10 @@
 	<string>SolarWorks, Hermes, Freebuff가 문서 폴더의 파일을 읽거나 만들 때 필요합니다.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>SolarWorks, Hermes, Freebuff가 다운로드 폴더의 파일을 읽거나 만들 때 필요합니다.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Sung Kim</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>SolarWorks, Hermes, Freebuff가 같은 네트워크의 기기에 연결할 때 필요합니다.</string>
 	<key>NSNetworkVolumesUsageDescription</key>

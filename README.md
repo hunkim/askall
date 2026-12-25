@@ -17,14 +17,14 @@
 
 (1) `AskAll.dmg`를 내려받아 열고, Ask All을 응용 프로그램 폴더로 끌어 놓습니다.
 
-(2) 쓰고 싶은 프로그램을 준비합니다. 네 개가 다 있어야 하는 것은 아닙니다. 없는 프로그램의 칸에는 설치 안내가 나오고, 나머지는 그대로 답합니다.
+(2) 쓰고 싶은 프로그램을 준비합니다. 네 개가 다 있어야 하는 것은 아닙니다. 앱이 켜질 때 무엇이 없는지 확인해서 그 칸에 설치 순서를 보여 드리고, 설치하고 돌아오시면 저절로 알아봅니다. 나머지 칸은 그대로 답합니다.
 
 | 칸 | 준비할 것 |
 |---|---|
-| SolarWorks | [SolarWorks 앱](https://github.com/UpstageAI/solar-work-release/releases/latest)을 응용 프로그램 폴더에 설치합니다. |
-| Hermes | [Hermes Agent](https://hermes-agent.nousresearch.com/docs)를 설치하고 쓸 모델을 정합니다. 터미널에서 `hermes acp --check`가 `OK`라고 답하면 됩니다. 아니면 [ACP 설치 안내](https://hermes-agent.nousresearch.com/docs/user-guide/features/acp)를 따라 해 보셔요. |
-| Daum AI | 없습니다. 바로 답합니다. |
-| Freebuff | 터미널에서 `npm install -g freebuff`를 실행합니다. ([freebuff.com](https://freebuff.com)) |
+| SolarWorks | [SolarWorks 앱](https://release.solarwork.dev/#download)을 응용 프로그램 폴더에 설치합니다. |
+| Hermes | [Hermes 앱](https://hermesagent.com/desktop)을 응용 프로그램 폴더에 설치하고, 한 번 열어 쓸 모델을 고릅니다. 터미널이 편하시면 `curl -fsSL https://hermesagent.com/install.sh \| bash`로 설치하셔도 됩니다. 예전에 설치한 Hermes가 답하지 않으면 [ACP 설치 안내](https://hermesagent.com/docs/user-guide/features/acp)를 따라 해 보셔요. |
+| Daum AI | 없습니다. 인터넷만 되면 바로 답합니다. |
+| Freebuff | 터미널에서 `npm install -g freebuff`를 실행합니다. ([공식 안내](https://freebuff.com/docs/install)) npm이 없으면 [Node.js](https://nodejs.org/ko/download)를 먼저 설치합니다. |
 
 (3) 로그인이 필요한 칸에는 로그인 단추가 나옵니다. 브라우저나 그 칸 안에서 직접 로그인하시면 됩니다.
 

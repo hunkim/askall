@@ -17,6 +17,7 @@ Xcode 명령어 도구만 있으면 된다. 내려받는 부품은 없다.
 | 파일 | 하는 일 |
 |---|---|
 | `App.swift`, `Views.swift`, `Theme.swift`, `Markdown.swift` | 창, 칸, 승인 카드, 색, 답변 그리기 |
+| `Install.swift` | 프로그램이 없는 칸에 나오는 설치 순서 |
 | `Engines.swift`, `SolarServer.swift`, `Helper.swift`, `Models.swift` | SolarWorks와 Hermes 연결 |
 | `Daum.swift`, `Resources/daum.js` | Daum AI 페이지 |
 | `Freebuff.swift`, `FreebuffChat.swift`, `PTY.swift`, `Resources/terminal.html` | freebuff 터미널과 저장된 대화 읽기 |
@@ -60,6 +61,7 @@ Xcode 명령어 도구만 있으면 된다. 내려받는 부품은 없다.
 - **파일은 종류를 보고 연다.** 실행될 수 있는 파일은 Finder에서 보여 주기만 하고, 파일에 따로 적힌 여는 앱은 따르지 않는다.
 - **링크는 실제 주소를 감추지 못한다.** 글자와 주소가 다르면 주소를 함께 보이고, Daum 페이지가 스스로 누른 링크는 열지 않는다. Daum이 아닌 사이트가 칸에 뜨면 주소를 보인다.
 - **광고, 로그인, 확인 절차는 대신 누르지 않는다.**
+- **설치는 대신 하지 않는다.** 공식 페이지를 열거나 명령을 복사해 줄 뿐, 실행은 사람이 한다. 명령은 줄이지 않고 다 보인다.
 - **새 버전은 앱이 직접 확인하고 설치한다.** GitHub이 알려 준 버전과 주소는 찾는 데만 쓴다. 설치하는 것은 지금 앱과 같은 팀이 Developer ID로 서명했고, 식별자가 같고, Apple의 공증을 받았고, 더 새로운 것뿐이다. 받아 둔 사이에 바뀌었을 수 있으므로 바꾸기 직전에 한 번 더 본다.
 
 앱이 받은 macOS 권한은 앱이 켠 프로그램도 함께 쓴다. `AskAll.entitlements`에는 세 프로그램이 실제로 쓰는 두 가지(다른 앱 다루기, 캘린더와 미리 알림)만 둔다.

@@ -42,6 +42,8 @@ def handle(method, i, p):
     if method != 'session/prompt': log('hermes', call=method)
     if flag('hang-' + method.replace('/', '-')): return
     if method == 'initialize': rpc.send(id=i, result=dict(protocolVersion=1, agentCapabilities=dict(loadSession=True, sessionCapabilities={})))
+    elif method == 'session/new' and flag('no-model'):                 # 모델을 고르지 않은 진짜 Hermes의 답
+        rpc.send(id=i, error=dict(code=-32603, message='Internal error', data=dict(details='Hermes is not connected to any AI provider yet. Run `hermes model` to pick one (the free Nous tier needs no API key), type `/login` in chat, or add a key with `hermes auth add <provider>`.')))
     elif method == 'session/new':
         s = f's{os.getpid()}-{i}'; saved[s] = []; save('hermes', saved)
         rpc.send(id=i, result=dict(sessionId=s, models=dict(currentModelId='nous:upstage/solar-mini-4-5:free')))

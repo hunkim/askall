@@ -24,6 +24,7 @@ struct ContentView: View {
         .frame(minWidth: 860, minHeight: 680)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             for e in [model.solar, model.hermes] { e.readModel(); if e.missing { Task { await e.check() } } }
+            Task { await model.freebuff.check() }
         }
     }
 
@@ -284,18 +285,15 @@ struct WebPane: NSViewRepresentable {
     func updateNSView(_ v: WKWebView, context: Context) {}
 }
 
-/// 프로그램이 없거나 꺼졌거나 연결되지 않았을 때의 안내
+/// 꺼졌거나 연결되지 않았을 때의 안내
 struct Notice: View {
     let service: Service, text: String
-    var button = "", guide = false, action: () -> Void = {}          // guide: 설치 안내 단추도 보인다
+    var button = "", action: () -> Void = {}
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: service.symbol).font(.system(size: 30)).foregroundStyle(service.hue)
             Text(text).font(.system(size: 13)).foregroundStyle(Color.inkSoft).multilineTextAlignment(.center).textSelection(.enabled)
-            HStack(spacing: 8) {
-                if guide, let u = service.guide { Button("설치 안내") { Browser.open(u) } }
-                if !button.isEmpty { Button(button, action: action) }
-            }
+            if !button.isEmpty { Button(button, action: action) }
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -368,7 +366,7 @@ struct FreebuffPane: View {
             if engine.state == .off, !engine.agreed {
                 Notice(service: .freebuff, text: "freebuff는 명령을 실행하거나 파일을 고칠 때 승인을 묻지 않습니다.\n\n약관에서 다른 프로그램을 거쳐 쓰는 것을 제한하므로, 여기서 쓰면 freebuff 계정이 막힐 수도 있습니다.", button: engine.asked ? "켜고 질문 보내기" : "알고 켜기", action: engine.agree)
             } else if engine.state == .missing {
-                Notice(service: .freebuff, text: "freebuff가 설치되어 있지 않습니다.\n터미널에서 npm install -g freebuff 로 설치할 수 있습니다.", button: "다시 확인", guide: true, action: engine.start)
+                InstallGuide(service: .freebuff, command: engine.installer, check: engine.check)
             } else if turns.isEmpty, waiting.isEmpty {
                 if engine.state == .off { Notice(service: .freebuff, text: "freebuff가 꺼져 있습니다", button: "다시 켜기", action: engine.start) } else { Blank(service: .freebuff) }
             } else {
@@ -464,7 +462,7 @@ struct AnswerPane: View {
             if !engine.question.isEmpty { NewChatButton(service: service, draft: draft, action: engine.newChat) }
         } content: {
             if engine.missing {
-                Notice(service: service, text: "\(engine.name)가 \(service == .solar ? "응용 프로그램 폴더에 없습니다" : "설치되어 있지 않습니다").\n설치한 뒤 다시 확인해 주세요.", button: "다시 확인", guide: true) { Task { await engine.check() } }
+                InstallGuide(service: service, check: engine.check)
             } else {
                 VStack(spacing: 0) {
                     if engine.question.isEmpty, engine.status.isEmpty, engine.signInCode == nil { Blank(service: service) }
@@ -486,12 +484,16 @@ struct AnswerPane: View {
         if !engine.tools.isEmpty { ToolList(tools: engine.tools, tint: service.tint).id(engine.history.count) }
         AnswerBody(service: service, answer: engine.answer, files: engine.files)
         if !engine.status.isEmpty { StatusLine(text: engine.status, failed: engine.phase == .failed, busy: engine.phase == .running && engine.permissions.isEmpty) }
+        if let command = engine.needsModel {
+            CommandBox(command: command)
+            HStack(spacing: 8) { Button("복사하고 터미널 열기") { Handoff.toTerminal(command) }; Button("다시 물어보기", action: engine.retry) }
+        }
         if engine.tired, engine.phase != .running { CapsuleButton("이어서 하기", "arrow.forward", "멈춘 데서부터 이어서 합니다") { engine.ask(AgentEngine.goOn) }.padding(.bottom, 8) }
         // 한 번에 하나만 묻는다. 두 장이 함께 있으면 첫 장이 사라진 자리로 다음 장이 올라와, 두 번 누른 손이 보지 못한 것까지 허용한다
         ForEach(engine.permissions.prefix(1)) { p in PermissionCard(permission: p, left: engine.permissions.count - 1) { engine.reply(p, option: $0) }.padding(.bottom, 14).id("card" + p.id) }
         if engine.phase != .running { AnswerFoot(answer: engine.answer, elapsed: engine.elapsed) }
         ForEach(Array(engine.queued.enumerated()), id: \.offset) { i, q in
-            QueuedQuestion(text: q, note: engine.signingIn || engine.needsLogin ? "로그인하면 보냅니다" : "앞 답변이 끝나면 보냅니다") { if i < engine.queued.count { engine.queued.remove(at: i) } }
+            QueuedQuestion(text: q, note: engine.signingIn || engine.needsLogin ? "로그인하면 보냅니다" : engine.needsModel != nil ? "모델을 고르면 보냅니다" : "앞 답변이 끝나면 보냅니다") { if i < engine.queued.count { engine.queued.remove(at: i) } }
         }
     }
 }

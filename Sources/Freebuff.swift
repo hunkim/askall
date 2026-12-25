@@ -18,6 +18,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     @Published private var unsent: String?                          // 보내기 전에 중지한 질문. 다음 질문이 나갈 때까지 보여 준다
     @Published private(set) var ads: [Ad] = []
     @Published private(set) var shown = false                       // 터미널이 앞에 나와 있다
+    @Published private(set) var installer: String?                  // freebuff가 없을 때 설치할 명령. npm도 없으면 nil
     @Published private(set) var agreed = known                      // freebuff는 묻지 않고 명령을 실행한다. 처음 한 번은 그것을 알리고 사용자가 켠다
     var left: () -> Void = {}                                       // 터미널이 들어가 글자를 칠 곳이 없어졌다
 
@@ -30,7 +31,6 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     private var sending = false
     private var run = 0                      // 중지하거나 새 대화를 시작하면 보내던 질문은 버린다
     private var clearing = false             // 새 대화로 비우는 중. 끝난 뒤에 다음 질문을 보낸다
-    private var missed = false               // 지난번에 freebuff를 찾지 못했다
     private var talked = false               // 이 대화에서 묻고 답한 것이 있다. 꺼지면 이어받아 켠다
     private var closing: Task<Void, Never>?  // 앱이 끄는 중이다. 그사이 온 질문은 다시 켜서 보낸다
     private var stuck = false                // 보내지 못한 질문이 입력줄에 남아 있다
@@ -71,9 +71,36 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     private static let page = Assets.folder?.appendingPathComponent("terminal.html")
 
     func start() {
-        guard state == .off || state == .missing, let page = Self.page else { return }
+        if state == .missing { Task { await check() }; return }
+        guard state == .off, let page = Self.page else { return }
         change(.starting)
         view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())       // 다 열리면 open이 온다
+    }
+
+    /// 없던 freebuff를 그사이 설치했는지 본다. 찾으면 켜고, 찾지 못하면 화면을 그대로 둔다.
+    func check() async {
+        guard state == .missing else { return }
+        let env = await LoginShell.environment(again: true)
+        guard state == .missing, find(in: env) != nil else { return }
+        change(.off); start()
+    }
+
+    /// freebuff를 찾는다. 없으면 설치할 명령을 정해 둔다.
+    private func find(in env: [String: String]) -> String? {
+        var program = LoginShell.find("freebuff", in: env)
+        #if STRESS
+        program = ProcessInfo.processInfo.environment["STRESS_FREEBUFF"] ?? program
+        if program?.hasPrefix("/없는") == true { program = nil }
+        #endif
+        if program == nil { installer = Self.installer(in: env) }
+        return program
+    }
+
+    /// 공식 Node.js 설치 파일로 깔면 npm의 폴더가 관리자 것이라 `npm install -g`가 권한 오류로 끝난다. 그때는 이 계정의 폴더에 설치한다. 앱은 거기서도 찾는다.
+    static func installer(in env: [String: String]) -> String? {
+        guard let npm = LoginShell.find("npm", in: env) else { return nil }
+        let folder = URL(fileURLWithPath: npm).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("lib/node_modules").path, disk = FileManager.default
+        return "npm install -g " + (disk.fileExists(atPath: folder) && !disk.isWritableFile(atPath: folder) ? "--prefix ~/.local " : "") + "freebuff"
     }
 
     // MARK: 질문
@@ -360,16 +387,11 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
 
     private func launch() async {
         guard pty == nil else { return }
-        var env = await LoginShell.environment(again: missed)
+        var env = await LoginShell.environment()
         guard state == .starting, pty == nil else { return }
-        var program = LoginShell.find("freebuff", in: env)
+        let program = find(in: env)
         env["TERM"] = "xterm-256color"; env["COLORTERM"] = "truecolor"
         if env["LANG"] == nil { env["LANG"] = "ko_KR.UTF-8" }
-        #if STRESS
-        program = ProcessInfo.processInfo.environment["STRESS_FREEBUFF"] ?? program
-        if program?.hasPrefix("/없는") == true { program = nil }
-        #endif
-        missed = program == nil
         guard let program else { queue = []; asked = false; return change(.missing) }
         guard agreed else { return change(.off) }
         launched = Date()

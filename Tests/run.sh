@@ -1,9 +1,9 @@
 #!/bin/bash
 # 자동 시험을 모두 돌린다. 로그인도 인터넷도 필요 없고, 앱(build/)과 진짜 프로그램은 건드리지 않는다.
-#   ./Tests/run.sh [부분 ...]       부분: unit hermes solar freebuff freebuff-view freebuff-front freebuff-blocked daum daum-login daum-blocked app rest buddy
+#   ./Tests/run.sh [부분 ...]       부분: unit hermes solar freebuff freebuff-view freebuff-front freebuff-blocked daum daum-login daum-blocked install app rest buddy
 set -uo pipefail
 cd "$(dirname "$0")/.."
-PARTS=("$@"); [ ${#PARTS[@]} -gt 0 ] || PARTS=(unit hermes solar freebuff freebuff-view freebuff-front freebuff-blocked daum daum-login daum-blocked app rest buddy)
+PARTS=("$@"); [ ${#PARTS[@]} -gt 0 ] || PARTS=(unit hermes solar freebuff freebuff-view freebuff-front freebuff-blocked daum daum-login daum-blocked install app rest buddy)
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/askall-test.XXXX"); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$OUT"' EXIT
 swiftc -O -D STRESS -swift-version 5 -parse-as-library -target arm64-apple-macos14.0 -o "$OUT/stress" Sources/*.swift Tests/*.swift || exit 1
 F="$PWD/Tests/fake"
@@ -12,7 +12,7 @@ export STRESS_RESOURCES="$PWD/Resources" STRESS_SOLAR="$F/solar" STRESS_HERMES="
 home() { export CFFIXED_USER_HOME="$OUT/$1/home"; mkdir -p "$CFFIXED_USER_HOME/.upstage"; echo UPSTAGE_API_KEY=fake > "$CFFIXED_USER_HOME/.upstage/credentials"; }          # 앱의 설정과 웹 기록은 여기에 생긴다
 one() {   # 부분마다 홈 폴더와 가짜 Daum을 따로 쓴다
   export FAKE_DIR="$OUT/$1" STRESS_DIR="$OUT/$1/work" STRESS_MANICODE="$OUT/$1/manicode" STRESS_ONLY=none; mkdir -p "$STRESS_DIR"; home "$1"; local from=$SECONDS
-  if [[ "$1" = daum* || "$1" = app || "$1" = buddy ]]; then
+  if [[ "$1" = daum* || "$1" = install || "$1" = app || "$1" = buddy ]]; then
     "$F/daum" & export FAKE_DAUM_PID=$!; disown; while [ ! -s "$FAKE_DIR/daum.url" ]; do sleep 0.05; done; export STRESS_DAUM="$(cat "$FAKE_DIR/daum.url")"
     [[ "$1" = daum* ]] || STRESS_ONLY=daum,freebuff
   elif [ "$1" = rest ]; then STRESS_ONLY=freebuff; fi

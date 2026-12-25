@@ -50,7 +50,7 @@ final class AskModel: ObservableObject {
     private func look() {
         let t = !solar.question.isEmpty || !hermes.question.isEmpty || daum.asked || freebuff.asked
         let b = [solar.phase == .running, hermes.phase == .running, daum.busy, freebuff.state == .running]
-        let w = !solar.permissions.isEmpty || !hermes.permissions.isEmpty || solar.needsLogin || daum.working && !daum.busy || freebuff.asked && [.login, .taken].contains(freebuff.state)
+        let w = !solar.permissions.isEmpty || !hermes.permissions.isEmpty || solar.needsLogin || hermes.needsModel != nil || daum.working && !daum.busy || freebuff.asked && [.login, .taken].contains(freebuff.state)
         if t != talking { talking = t }
         if b != busy { busy = b; stayAwake() }
         if w != waiting { waiting = w }

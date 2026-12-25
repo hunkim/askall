@@ -30,9 +30,9 @@ enum Service: Int, CaseIterable {
     var hint: String {
         ["브라우저, 터미널, 문서 도구를 써서 답합니다", "내 Hermes 설정과 도구 그대로 답합니다", "ai.daum.net이 답합니다", "내 컴퓨터에 설치된 freebuff가 답합니다"][rawValue]
     }
-    /// 프로그램이 없을 때 여는 공식 설치 안내
-    var guide: URL? {
-        ["https://github.com/UpstageAI/solar-work-release/releases/latest", "https://hermes-agent.nousresearch.com/docs", "", "https://freebuff.com"].map(URL.init(string:))[rawValue]
+    /// 프로그램을 받는 공식 페이지. 파일 이름은 바뀔 수 있어 파일로 바로 잇지 않는다.
+    var page: URL? {
+        ["https://release.solarwork.dev/#download", "https://hermesagent.com/desktop", "", "https://freebuff.com/docs/install"].map(URL.init(string:))[rawValue]
     }
     /// 웹 화면에 넣을 아이콘. 다른 칸의 빈 화면에 보이는 것과 같은 그림이다.
     @MainActor var symbolData: String {

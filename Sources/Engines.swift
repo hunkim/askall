@@ -41,11 +41,13 @@ final class AgentEngine: ObservableObject {
     @Published private(set) var needsLogin = false      // 로그인해야 답할 수 있다. 로그인하면 못 보낸 질문을 보낸다
     @Published private(set) var missing = false         // 프로그램이 설치되어 있지 않다
     @Published private(set) var tired = false           // Hermes: 도구를 한도까지 써서 멈췄다. 이어서 할지는 사람이 정한다
+    @Published private(set) var needsModel: String?     // Hermes: 쓸 모델을 고르지 않아 답하지 못했다. 터미널에서 고르는 명령이다
     @Published private(set) var hasKey = true           // SolarWorks: 로그인하지 않아도 쓸 수 있는 Upstage 키가 있다
 
     private var leaving: Task<Void, Never>?          // 끄기 시작한 프로그램이 다 끝날 때까지
     private(set) var helper: Helper?
     private var ready: Task<Helper, Error>?
+    private var program = ""            // 켠 프로그램의 위치
     private var launched = 0            // 몇 번째로 켠 프로그램인가
     private var server: SolarServer?
     private var solarTask: Task<Void, Error>?
@@ -95,6 +97,7 @@ final class AgentEngine: ObservableObject {
         }
         #if STRESS
         program = ProcessInfo.processInfo.environment[kind == .hermes ? "STRESS_HERMES" : "STRESS_SOLAR"] ?? program
+        if program == "none" { program = nil }
         #endif
         return program.map { ($0, env) }
     }
@@ -109,13 +112,24 @@ final class AgentEngine: ObservableObject {
         stop()
         if !question.isEmpty { history.append(Turn(question: question, answer: answer, tools: tools, files: files, status: status, failed: phase == .failed, elapsed: elapsed)) }
         let id = runID, started = Date()
-        question = q; text = ""; answer = ""; tools = []; files = []; status = "생각하는 중…"; elapsed = nil; breakBeforeText = false; accepting = false; forgot = false; tired = false
+        question = q; text = ""; answer = ""; tools = []; files = []; status = "생각하는 중…"; elapsed = nil; breakBeforeText = false; accepting = false; forgot = false; tired = false; needsModel = nil
         phase = .running
         Task {
             do { if kind == .solar { try await askSolar(q, id: id, started: started) } else { try await askHermes(q, id: id, started: started) } }
-            catch { if id == runID { log.error("\(error.localizedDescription, privacy: .private)"); fail(error.localizedDescription) } }
+            catch {
+                guard id == runID else { return }
+                log.error("\(error.localizedDescription, privacy: .private)")
+                needsModel = kind == .hermes && Self.lacksModel(error.localizedDescription) ? LoginShell.typed(program) + " model" : nil
+                if needsModel != nil { reset() }          // 고른 뒤에 새로 켜야 바뀐 설정을 읽는다
+                fail(needsModel != nil ? "Hermes에서 쓸 모델을 아직 고르지 않았습니다. 터미널에서 아래 명령으로 고른 뒤 다시 물어 주세요. Hermes 앱에서 골라도 됩니다." : error.localizedDescription)
+            }
         }
     }
+    /// "Hermes is not connected to any AI provider yet. Run `hermes model` to pick one …"
+    static func lacksModel(_ message: String) -> Bool { message.range(of: "not connected to any AI provider|No (LLM|inference) provider configured", options: .regularExpression) != nil }
+
+    /// 답하지 못한 질문을 다시 보낸다
+    func retry() { if phase != .running, !question.isEmpty { let q = question; question = ""; ask(q) } }
 
     /// 받은 답을 화면으로 옮긴다. 글자가 올 때마다 그리면 긴 답에서 느려지므로 모아서 옮기고, 길수록 뜸하게 옮긴다.
     private func show() {
@@ -135,7 +149,7 @@ final class AgentEngine: ObservableObject {
         stop()
         closeSession()
         history = []; question = ""; text = ""; answer = ""; tools = []; files = []; status = ""; elapsed = nil; phase = .idle
-        needsLogin = false; tired = false
+        needsLogin = false; tired = false; needsModel = nil
         readModel()
     }
 
@@ -424,7 +438,7 @@ final class AgentEngine: ObservableObject {
             catch { status = "로그인하지 못했습니다: \(error.localizedDescription)" }
             signingIn = false; signInCode = nil
             reset()                      // 다음 질문부터 로그인한 계정으로 새로 연결한다
-            if done, again, !question.isEmpty { let q = question; question = ""; ask(q) } else if !needsLogin { askNext() }      // 못 보낸 질문부터 보낸다
+            if done, again, !question.isEmpty { retry() } else if !needsLogin { askNext() }      // 못 보낸 질문부터 보낸다
         }
     }
     func cancelSignIn() { reset() }
@@ -463,7 +477,7 @@ final class AgentEngine: ObservableObject {
     }
     private func fail(_ message: String) {
         answer = text; phase = .failed; status = message; permissions = []; accepting = false
-        if !needsLogin { askNext() }
+        if !needsLogin, needsModel == nil { askNext() }
     }
 
     // MARK: 연결
@@ -499,6 +513,7 @@ final class AgentEngine: ObservableObject {
     private func open(_ program: String, _ env: [String: String]) async throws -> Helper {
         try Task.checkCancellation()
         var env = env
+        self.program = program
         let server = kind == .solar && !signingIn ? try SolarServer(solar: program) : nil
         self.server = server
         if let server { env["SOLAR_SERVER_BIN"] = server.launcher.path }

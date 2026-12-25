@@ -1,5 +1,5 @@
 // 자동 시험. 진짜 프로그램 대신 Tests/fake의 흉내 프로그램을 쓰므로 로그인도 인터넷도 필요 없다.
-// Tests/run.sh가 부분마다 한 프로세스씩 나란히 돌린다: --check unit|hermes|solar|freebuff|freebuff-view|freebuff-front|freebuff-blocked|daum|daum-login|daum-blocked|app|buddy
+// Tests/run.sh가 부분마다 한 프로세스씩 나란히 돌린다: --check unit|hermes|solar|freebuff|freebuff-view|freebuff-front|freebuff-blocked|daum|daum-login|daum-blocked|install|app|rest|buddy
 // update만은 개발자 서명이 있어야 해서 Tests/update.sh가 따로 돌린다.
 import JavaScriptCore
 import SwiftUI
@@ -22,6 +22,7 @@ enum Checks {
         case "daum": await daum(window); await daumNew(window)
         case "daum-login": await daumLogin(window)
         case "daum-blocked": await daumBlocked(window)
+        case "install": await install(window)
         case "app": await app(window)
         case "rest": await rest()
         case "buddy": await buddy(); await quitting()
@@ -60,6 +61,13 @@ enum Checks {
         func dark(_ x: CGFloat, _ y: CGFloat) -> Bool { r.colorAt(x: Int(x * k), y: Int(y * k))?.usingColorSpace(.sRGB).map { $0.redComponent < 0.2 && $0.greenComponent < 0.24 && $0.blueComponent < 0.38 } ?? false }
         for y in stride(from: CGFloat(60), to: v.bounds.height - 80, by: 2) { if [0, 4, 8].allSatisfy({ dx in [0, 5, 10].allSatisfy { dark(46 + dx, y + $0) } }) { return CGPoint(x: 50, y: y + 5) } }
         return nil
+    }
+    /// 창에 보이는 단추의 자리. 위에서부터, 같은 줄이면 왼쪽부터.
+    private static func buttons(_ w: NSWindow) -> [CGPoint] {
+        func all(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + all($0) } }
+        guard let root = w.contentView else { return [] }
+        return all(root).filter { "\(type(of: $0))".contains("FocusRing") }.map { let r = root.convert($0.bounds, from: $0); return CGPoint(x: r.midX, y: root.isFlipped ? r.midY : root.bounds.height - r.midY) }
+            .sorted { abs($0.y - $1.y) > 6 ? $0.y < $1.y : $0.x < $1.x }
     }
     @discardableResult
     private static func until(_ s: Double, _ done: () -> Bool) async -> Bool {
@@ -182,6 +190,8 @@ enum Checks {
 
         let env = await LoginShell.environment()
         check("셸의 PATH로 프로그램을 찾는다", LoginShell.find("ls", in: env) == "/bin/ls" && LoginShell.find("없는-프로그램", in: env) == nil, env["PATH"] ?? "")
+        let typed = [NSHomeDirectory() + "/.local/bin/hermes", "/opt/homebrew/bin/hermes", "/내 도구/hermes", "/x/$(id)/hermes"].map(LoginShell.typed)
+        check("터미널에 붙여 넣을 수 있게 적는다", typed == ["~/.local/bin/hermes", "/opt/homebrew/bin/hermes", "'/내 도구/hermes'", "'/x/$(id)/hermes'"], typed)
         check("셸 환경에 HOME이 있다", env["HOME"] == String(cString: getpwuid(getuid()).pointee.pw_dir), env["HOME"] ?? "")
         Browser.open(URL(string: "file:///etc/hosts")!); Browser.open(URL(string: "tel:119")!); Browser.open(URL(string: "shortcuts://run-shortcut?name=x")!); Browser.open(URL(string: "smb://x/y")!); Browser.open(URL(string: "HTTPS://example.com")!)
         check("웹 주소만 브라우저로 연다", Browser.opened == ["HTTPS://example.com"], Browser.opened)
@@ -337,6 +347,14 @@ enum Checks {
         kill(e.helper!.pid, SIGKILL); await wait(0.3); flag("forget", true)
         check("지난 대화를 불러오지 못하면 알려 준다", await ask(e, "기억?") == "없음" && e.status.contains("새 대화로 답했습니다"), (e.answer, e.status)); flag("forget", false)
         await e.quit(); await two.quit()
+
+        flag("no-model", true); let new = AgentEngine(.hermes), w = stage(NSHostingView(rootView: AnswerPane(service: .hermes, engine: new, draft: Draft()).frame(width: 372, height: 700).background(Color.white)))
+        new.ask("고르면 갈 질문"); new.ask("그다음 질문"); await until(8) { new.phase == .failed }; await wait(0.4)
+        check("모델을 고르지 않았으면 고르는 법을 알리고, 줄 선 질문은 기다린다", new.needsModel?.hasSuffix("/Tests/fake/hermes model") == true && new.status.contains("모델을 아직 고르지 않았습니다") && new.queued == ["그다음 질문"], (new.needsModel as Any, new.status, new.queued))
+        let at = buttons(w); Handoff.copied = ""; if at.count > 3 { click(w, at[2]) }; await wait(0.3); check("명령을 복사하고 터미널을 연다", Handoff.copied == new.needsModel && Handoff.terminals == 1, (Handoff.copied, Handoff.terminals, at))
+        flag("no-model", false); if at.count > 3 { click(w, at[3]) }; await until(12) { new.answer == "답: 그다음 질문" }
+        check("고르고 다시 물으면 차례로 답한다", new.needsModel == nil && new.answer == "답: 그다음 질문" && new.history.map(\.answer) == ["답: 고르면 갈 질문"], (new.history.map(\.status), new.answer, new.status)); w.orderOut(nil); await new.quit()
+        check("다른 오류는 그대로 보인다", !["Internal error", "401: User not found", "Hermes가 꺼졌습니다. 다시 물으면 새로 켭니다."].contains(where: AgentEngine.lacksModel))
         let none = AgentEngine(.hermes); setenv("STRESS_HERMES", "/없는/프로그램", 1); _ = await ask(none, "하나", 5)
         check("실행할 수 없으면 실패로 알려 준다", none.phase == .failed, (none.phase, none.status)); await none.quit()
     }
@@ -444,7 +462,7 @@ enum Checks {
         check("권하는 질문을 보인다", f.talk.next == [.init(label: "권한 질문", prompt: "권한 질문의 긴 글")], f.talk.next)
         f.ask("같은 질문"); await rest(4); f.ask("같은 질문"); let twice = seen().count; await rest(5)
         check("같은 질문을 또 해도 따로 보인다", twice == 5 && seen().suffix(2) == ["같은 질문 → 답: 같은 질문", "같은 질문 → 답: 같은 질문"], seen())
-        f.ask("고장 난 질문"); await until(8) { f.turns.last?.failed == true }
+        f.ask("고장 난 질문"); await until(8) { f.turns.last?.failed == true && !f.busy }
         check("freebuff가 알리는 문제를 보인다", seen().last == "고장 난 질문 → 답: 고장 난 질문 [사용할 수 없는 모델입니다]" && !f.busy, (seen().last as Any, f.busy))
 
         f.ask("오래 걸리는 질문"); await until(5) { f.state == .running }; f.ask("빼낼 질문"); let before = f.waiting; f.drop(0)
@@ -623,6 +641,51 @@ enum Checks {
         let again = Process(); again.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["STRESS_HERMES"]!).deletingLastPathComponent().appendingPathComponent("daum")
         again.environment = ProcessInfo.processInfo.environment.merging(["FAKE_PORT": "\(Daum.home.port!)"]) { $1 }; try! again.run(); await wait(0.6)
         d.ask("다시 이어진 뒤"); check("다시 연결되면 새로 열어 묻는다", await settle("질문 다시 이어진 뒤 | 답 답: 다시 이어진 뒤") && !d.offline && d.note.isEmpty, (seen, d.offline, d.note)); again.terminate()
+    }
+
+    // MARK: 설치 안내
+
+    private static func install(_ window: NSWindow) async {
+        // 진짜 폴더로 만들어 본다. locked는 공식 Node.js 설치 파일처럼 npm의 폴더에 쓸 수 없는 Mac이다
+        func npm(_ name: String, folder: Bool = true, locked: Bool = false) -> String? {
+            let at = dir.appendingPathComponent("node-" + name), m = FileManager.default; try? m.createDirectory(at: at.appendingPathComponent("bin"), withIntermediateDirectories: true)
+            m.createFile(atPath: at.path + "/bin/npm", contents: nil, attributes: [.posixPermissions: 0o755])
+            if folder { try? m.createDirectory(at: at.appendingPathComponent("lib/node_modules"), withIntermediateDirectories: true); chmod(at.path + "/lib/node_modules", locked ? 0o555 : 0o755) }
+            return Freebuff.installer(in: ["PATH": "/bin:" + at.path + "/bin"])
+        }
+        let ways = (Freebuff.installer(in: ["PATH": "/bin"]), npm("mine"), npm("elsewhere", folder: false), npm("locked", locked: true))
+        check("Mac에 맞는 설치 명령을 고른다", ways == (nil, "npm install -g freebuff", "npm install -g freebuff", "npm install -g --prefix ~/.local freebuff"), ways)
+
+        // 단추. 앱은 페이지를 열고 명령을 복사할 뿐 실행하지 않는다
+        func press(_ s: Service, _ command: String? = nil) async -> (opened: [String], copied: [String], terminals: Int, checks: Int) {
+            var checks = 0, copied: [String] = []; Browser.opened = []; Handoff.terminals = 0
+            let w = stage(NSHostingView(rootView: InstallGuide(service: s, command: command) { checks += 1 }.frame(width: 300, height: 620).background(Color.white)), 300, 620); await wait(0.4)
+            for p in buttons(w) { Handoff.copied = ""; click(w, p); await wait(0.25); if !Handoff.copied.isEmpty { copied.append(Handoff.copied) } }
+            w.orderOut(nil); return (Browser.opened, copied, Handoff.terminals, checks)
+        }
+        let solar = await press(.solar), hermes = await press(.hermes), node = await press(.freebuff), buff = await press(.freebuff, "npm install -g freebuff")
+        check("SolarWorks: 공식 페이지", solar == (["https://release.solarwork.dev/#download"], [], 0, 1), solar)
+        check("Hermes: 공식 페이지와 터미널 명령", hermes == (["https://hermesagent.com/desktop"], ["curl -fsSL https://hermesagent.com/install.sh | bash"], 0, 1), hermes)
+        check("Freebuff: npm이 없으면 Node.js부터", node == (["https://nodejs.org/ko/download", "https://freebuff.com/docs/install"], [], 0, 1), node)
+        check("Freebuff: 명령을 복사하고 터미널을 연다", buff == (["https://freebuff.com/docs/install"], ["npm install -g freebuff", "npm install -g freebuff"], 1, 1), buff)
+
+        // 셋 다 없는 Mac
+        let names = ["STRESS_SOLAR", "STRESS_HERMES", "STRESS_FREEBUFF"], real = names.map { ProcessInfo.processInfo.environment[$0]! }; flag("login", true)
+        for (n, v) in zip(names, ["none", "none", "/없는/프로그램"]) { setenv(n, v, 1) }
+        let m = AskModel(); window.setContentSize(NSSize(width: 1332, height: 712)); window.contentView = NSHostingView(rootView: ContentView(model: m, updater: Updater { false }))
+        func missing() -> [Bool] { [m.solar.missing, m.hermes.missing, m.freebuff.state == .missing] }
+        func back() { NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil) }
+        check("없는 프로그램을 켤 때 알아본다", await until(12) { missing() == [true, true, true] }, missing()); await wait(0.5)
+        m.ask("하나"); await until(8) { m.daum.asked && !m.daum.working }
+        check("없는 칸은 두고 Daum에는 묻는다", m.daum.asked && m.solar.question.isEmpty && m.hermes.question.isEmpty && !m.freebuff.asked && !m.running, (m.daum.asked, m.solar.question, m.hermes.question, m.freebuff.asked, m.busy))
+        _ = await LoginShell.environment()          // 창이 스스로 앞에 나와 읽는 중이었으면 끝나기를 기다린다
+        var states: [Freebuff.State] = []; let watch = m.freebuff.$state.sink { states.append($0) }, reads = LoginShell.reads
+        back(); back(); await until(12) { LoginShell.reads > reads }; _ = await LoginShell.environment(); await wait(0.5); let more = LoginShell.reads - reads
+        check("돌아왔는데 아직 없으면 화면은 그대로이고, 셸에는 한꺼번에 묻는다", missing() == [true, true, true] && states == [.missing] && (1...2).contains(more), (missing(), states, more))
+        for (n, v) in zip(names, real) { setenv(n, v, 1) }; back()
+        check("설치하고 돌아오면 저절로 찾아 켠다", await until(20) { missing() == [false, false, false] && m.freebuff.state == .ready }, (missing(), m.freebuff.state)); watch.cancel(); await wait(0.5)
+        m.ask("둘"); await until(15) { m.solar.phase == .done && m.hermes.phase == .done && m.freebuff.turns.last?.elapsed != nil }
+        check("그다음부터는 네 곳 모두 답한다", [m.solar.answer, m.hermes.answer, m.freebuff.turns.last?.answer] == ["답: 둘", "답: 둘", "답: 둘"], (m.solar.answer, m.solar.status, m.hermes.answer, m.hermes.status, shows(m.freebuff))); await m.close()
     }
 
     // MARK: 창

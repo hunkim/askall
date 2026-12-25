@@ -61,20 +61,59 @@ enum Browser {
     }
 }
 
+/// 사람이 터미널에서 실행할 명령을 건넨다. 앱이 대신 실행하지 않는다.
+@MainActor
+enum Handoff {
+    #if STRESS
+    static var copied = "", terminals = 0        // 테스트에서는 쓰는 사람의 클립보드와 화면을 건드리지 않고 기록만 한다
+    #endif
+    static func copy(_ command: String) {
+        #if STRESS
+        copied = command
+        #else
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(command, forType: .string)
+        #endif
+    }
+    /// 터미널은 새 창으로 연다. 열려 있던 창에서는 다른 프로그램이 돌고 있을 수 있다.
+    static func toTerminal(_ command: String) {
+        copy(command)
+        #if STRESS
+        terminals += 1
+        #else
+        NSWorkspace.shared.open([URL(fileURLWithPath: NSHomeDirectory())], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"), configuration: NSWorkspace.OpenConfiguration())
+        #endif
+    }
+}
+
 /// 터미널에서 칠 때와 같은 환경 변수. 앱을 Finder에서 열면 PATH에 기본 폴더만 들어 있어 설치한 프로그램과 도구를 찾지 못한다.
 @MainActor
 enum LoginShell {
-    private static var task: Task<[String: String], Never>?
+    private static var task: Task<[String: String], Never>?, reading = false
+    #if STRESS
+    static var reads = 0
+    #endif
 
-    /// 한 번 읽어 두고 쓴다. again이면 다시 읽는다(그사이 프로그램을 설치했을 때).
+    /// 한 번 읽어 두고 쓴다. again이면 다시 읽는다(그사이 프로그램을 설치했을 때). 읽는 중에 또 부르면 그것을 함께 기다린다.
     static func environment(again: Bool = false) async -> [String: String] {
-        if again || task == nil { task = Task.detached(priority: .userInitiated) { read() } }
+        if task == nil || again && !reading {
+            reading = true
+            #if STRESS
+            reads += 1
+            #endif
+            task = Task { let env = await Task.detached(priority: .userInitiated) { read() }.value; reading = false; return env }
+        }
         return await task!.value
     }
 
     /// PATH에 있는 프로그램의 위치
     static func find(_ name: String, in env: [String: String]) -> String? {
         (env["PATH"] ?? "").components(separatedBy: ":").map { $0 + "/" + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// 터미널에 그대로 붙여 넣을 수 있게 적은 프로그램. 앱이 찾아보는 폴더가 사용자의 PATH에는 없을 수 있어 이름만 적지 않는다.
+    static func typed(_ path: String) -> String {
+        let home = NSHomeDirectory() + "/", short = path.hasPrefix(home) ? "~/" + path.dropFirst(home.count) : path
+        return short.range(of: "^[A-Za-z0-9~/._-]+$", options: .regularExpression) != nil ? short : SolarServer.quoted(path)
     }
 
     /// 로그인 셸에 물어본다. 셸 설정이 화면에 무언가를 묻지 못하게 터미널 없이 실행하고, 8초 안에 답이 없으면 기본값을 쓴다.
