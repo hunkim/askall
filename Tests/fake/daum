@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""ai.daum.net 화면 흉내. 주소를 $FAKE_DIR/daum.url에 남긴다."""
+import os, sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from common import *
+PAGE = '''<!doctype html><meta charset=utf-8><title>가짜 Daum</title><div class="aio-chat-topbar"><button class="aio-chat-topbar__btn" onclick="document.body.dataset.menu = 1">메뉴</button></div><div id=log></div>
+<form class="aio-chat-composer" onsubmit="return false"><textarea class="moai-composer__input" maxlength=5000></textarea><button class="moai-composer__send" disabled>보내기</button></form>
+<script>
+const t = document.querySelector('textarea'), form = document.querySelector('form'), log = document.querySelector('#log');
+let stop = null;
+customElements.define('aurora-ui', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<div class=aurora-ui><p class=aurora-block__text>답</p></div>'; } });
+const add = (kind, text) => { const e = document.createElement('div'); e.className = 'aio-chat-msg--' + kind; e.textContent = text; log.append(e); return e; };
+function ask(q) {
+  if (document.querySelector('.is-streaming')) return add('error', '답하는 중에 보냄');
+  add('user', q); t.value = ''; t.dispatchEvent(new Event('input'));
+  if (q.includes('다시 열릴')) sessionStorage.talk = q;
+  if (q.includes('확인창') && !sessionStorage.ok) return document.body.insertAdjacentHTML('beforeend', '<div class=aio-chat-alert><div class=aio-chat-alert__panel role=alertdialog>추가 확인이 필요합니다</div></div>');
+  if (q.includes('사람인지') && !sessionStorage.ok) return location.href = '/captcha';
+  if (q.includes('로그인할') && !sessionStorage.in) return setTimeout(() => form.insertAdjacentHTML('beforeend', '<div class=aio-chat-login-card>로그인</div>'), 400);
+  answer(q);
+}
+function answer(q) {
+  setTimeout(() => {
+    const a = add('ai', '답: ' + q); a.classList.add('is-streaming');
+    a.insertAdjacentHTML('beforeend', ' <a id=out href="https://example.com/a?b=1" target=_blank>출처</a> <a id=same href="https://example.com/same">같은 창</a> <a id=pop href="javascript:window.open(\\'https://example.com/pop\\')">창</a><aurora-ui></aurora-ui>');
+    const b = form.querySelector('button'); b.className = 'moai-composer__send moai-composer__send--stop'; b.disabled = false;
+    const end = why => { clearTimeout(timer); a.classList.remove('is-streaming'); if (why) a.dataset.stopped = 1; b.className = 'moai-composer__send'; b.disabled = !t.value.trim(); stop = null; };
+    const timer = setTimeout(end, q.includes('오래') ? 60000 : 1200); stop = () => end(true);
+  }, 300);
+}
+t.addEventListener('input', () => setTimeout(() => { if (!stop) form.querySelector('button').disabled = !t.value.trim(); }, 50));
+if (sessionStorage.talk) { const q = sessionStorage.talk; delete sessionStorage.talk; add('user', q); answer(q); }      // 진짜 페이지처럼 하던 대화를 되살린다
+form.querySelector('button').addEventListener('click', () => stop ? stop() : t.value.trim() && ask(t.value));
+</script>'''
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        log('daum', path=self.path); b = PAGE.encode()
+        if flag('daum-slow'): time.sleep(2)
+        self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+port = int(os.environ.get('FAKE_PORT', 0))
+srv = ThreadingHTTPServer(('127.0.0.1', port), H)
+with open(f'{DIR}/daum.url', 'w') as f: f.write(f'http://127.0.0.1:{srv.server_port}/moai')
+srv.serve_forever()

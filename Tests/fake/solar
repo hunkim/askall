@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""solar acp 흉내. 로그인했거나(login 파일) UPSTAGE_API_KEY가 있으면 SOLAR_SERVER_BIN으로 서버를 띄운다."""
+import os, subprocess, sys, tempfile, time
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from common import *
+rpc, server = Rpc(), None
+log('solar', start=os.getpid(), key=bool(os.environ.get('UPSTAGE_API_KEY')))
+
+def handle(method, i, p):
+    global server
+    if flag('hang-' + method.replace('/', '-')): return
+    if method == 'initialize': rpc.send(id=i, result=dict(protocolVersion=1, agentCapabilities={}))
+    elif method == 'session/new':
+        if not flag('login') and not os.environ.get('UPSTAGE_API_KEY'):
+            return rpc.send(id=i, error=dict(code=-32000, message='Authentication required', data='Sign in with `solar login` or set UPSTAGE_API_KEY, then retry.'))
+        ready = tempfile.mktemp(dir=DIR)
+        server = subprocess.Popen([os.environ['SOLAR_SERVER_BIN']], stdin=subprocess.PIPE, env=dict(os.environ, API_READY_FILE=ready, API_KEYS='base:org_local:prj_default'))
+        while not os.path.exists(ready): time.sleep(.02)
+        rpc.send(id=i, result=dict(sessionId='keepalive'))
+    elif method == 'authenticate':
+        print('Open https://example.com/device\nVerification code: ABCD-EFGH\nWaiting…', file=sys.stderr, flush=True)
+        if flag('login-never'): return
+        time.sleep(1); open(f'{DIR}/login', 'w').close(); rpc.send(id=i, result={})
+    elif i is not None: rpc.send(id=i, result={})
+rpc.serve(handle)
+if server: server.stdin.close(); server.wait(3)
+log('solar', bye=os.getpid())

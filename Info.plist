@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>ko</string>
+	<key>CFBundleDisplayName</key>
+	<string>Ask All</string>
+	<key>CFBundleExecutable</key>
+	<string>AskAll</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.hunkim.askall</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>ko</string>
+	</array>
+	<key>CFBundleName</key>
+	<string>Ask All</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>11</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Sung Kim</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>SolarWorks, Hermes, Freebuff가 질문에 답하려고 다른 앱을 다룰 때 필요합니다.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>SolarWorks, Hermes, Freebuff가 질문에 답하려고 캘린더를 볼 때 필요합니다.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>SolarWorks, Hermes, Freebuff가 데스크탑의 파일을 읽거나 만들 때 필요합니다.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>SolarWorks, Hermes, Freebuff가 문서 폴더의 파일을 읽거나 만들 때 필요합니다.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>SolarWorks, Hermes, Freebuff가 다운로드 폴더의 파일을 읽거나 만들 때 필요합니다.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SolarWorks, Hermes, Freebuff가 같은 네트워크의 기기에 연결할 때 필요합니다.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>SolarWorks, Hermes, Freebuff가 네트워크 디스크의 파일을 읽거나 만들 때 필요합니다.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>SolarWorks, Hermes, Freebuff가 질문에 답하려고 미리 알림을 볼 때 필요합니다.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>SolarWorks, Hermes, Freebuff가 외장 디스크의 파일을 읽거나 만들 때 필요합니다.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>SolarWorks, Hermes, Freebuff가 질문에 답하려고 화면을 볼 때 필요합니다.</string>
+</dict>
+</plist>

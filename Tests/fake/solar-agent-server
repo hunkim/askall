@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""SolarWorks 로컬 서버 흉내 (앱이 쓰는 주소만)"""
+import os, re, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from common import *
+keys = [k.split(':')[0] for k in os.environ['API_KEYS'].split(',')]
+db = load('solar') or dict(agents=[], environments=[], sessions={})
+news, drop = threading.Condition(), set()
+
+def add(s, **e):
+    with news:
+        ev = db['sessions'][s]['events']; e = dict(e, seq=len(ev) + 1); e.setdefault('id', f'e{len(ev) + 1}'); ev.append(e); save('solar', db); news.notify_all()
+    return e
+def delta(s, t):
+    with news: db['sessions'][s]['events'].append(dict(type='event_delta', delta=dict(text=t))); news.notify_all()
+def idle(s, why='end_turn', **k): add(s, type='session.status_idle', stop_reason=dict(type=why, **k))
+def wait(s, kind, since):
+    while True:
+        with news:
+            hit = next((e for e in db['sessions'][s]['events'][since:] if e['type'] == kind), None)
+            if hit: return hit
+            news.wait(1)
+
+def answer(s, m, text):
+    ev = db['sessions'][s]['events']; past = [e['content'][0]['text'] for e in ev if e['type'] == 'user.message' and e['content'] and e is not m]
+    log('solar', q=text, session=s); time.sleep(.05); m['processed_at'] = 'now'
+    with news: ev.append(dict(m)); news.notify_all()
+    if text == '죽기': delta(s, '쓰다가'); time.sleep(.2); os._exit(3)
+    if text == '멈춤':
+        delta(s, '쓰는 중'); wait(s, 'user.interrupt', len(ev)); return idle(s, 'interrupted')
+    if text == '오류':
+        add(s, type='session.error', error=dict(type='free_tier_exhausted', message='이번 달 무료 한도를 다 썼습니다')); return idle(s, 'retries_exhausted')
+    if text == '로그인 풀림':
+        add(s, type='session.error', error=dict(type='login_required', message='로그인이 필요합니다')); return idle(s, 'retries_exhausted')
+    if text == '승인':
+        n = len(ev); e = add(s, type='agent.tool_use', tool_use_id='tu1', name='bash', input=dict(command='rm -rf x'))
+        add(s, type='span.tool_risk', event_id=e['id'], risky=True); idle(s, 'requires_action', event_ids=[e['id']])
+        r = wait(s, 'user.tool_confirmation', n); add(s, type='agent.tool_result', tool_use_id='tu1'); text = r['result']
+    if text in ('하위', '하위 조용히', '배경'):
+        kind = 'process' if text == '배경' else 'agent'
+        add(s, type='span.job_started', job_id='j1', kind=kind); add(s, type='agent.message', content=[dict(type='text', text='맡겼습니다')]); idle(s); time.sleep(.8)
+        if any(e['type'] == 'user.interrupt' for e in ev[-6:]): return
+        add(s, type='span.job_ended', job_id='j1', status='done')
+        if text == '하위 조용히': return
+        time.sleep(.3); add(s, type='user.message', source=dict(kind='job', job_ids=['j1']), content=[]); delta(s, '보고: '); time.sleep(.2)
+        add(s, type='agent.message', content=[dict(type='text', text='보고: 끝났습니다')]); return idle(s)
+    if text == '문서': add(s, type='span.artifact_saved', artifact=dict(id='art1'))
+    a = reply(text, past)
+    for i in range(0, len(a), 12): delta(s, a[i:i + 12]); time.sleep(.001)
+    add(s, type='agent.message', content=[dict(type='text', text=a)]); idle(s)
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    def log_message(self, *a): pass
+    def out(self, o, code=200, raw=None):
+        b = raw if raw is not None else json.dumps(o, ensure_ascii=False).encode()
+        self.send_response(code); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+    def go(self):
+        u = urlparse(self.path); p, q, m = u.path, parse_qs(u.query), self.command
+        body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
+        if self.headers.get('Authorization', '')[7:] not in keys: return self.out(dict(error=dict(message='bad key')), 401)
+        if p == '/v1/models': return self.out(dict(data=[dict(id='solar-mini-4-5', default=True)]))
+        for kind in ('agents', 'environments'):
+            if p == '/v1/' + kind:
+                if m == 'GET': return self.out(dict(data=db[kind]))
+                db[kind].append(dict(body, id=f'{kind}{len(db[kind])}')); save('solar', db); return self.out(db[kind][-1])
+        if p == '/v1/sessions':
+            s = f'c{len(db["sessions"])}'; db['sessions'][s] = dict(events=[]); add(s, type='session.created'); return self.out(dict(id=s, agent=dict(model='solar-mini-4-5')))
+        if p == '/v1/artifacts/art1': return self.out(dict(name='보고서 1.html'))
+        if p == '/v1/artifacts/art1/content': return self.out(None, raw=b'<h1>ok</h1>')
+        x = re.match(r'/v1/sessions/(\w+)(/.*)?$', p); s, rest = x[1], x[2] or ''
+        if s not in db['sessions']: return self.out(dict(error=dict(message='no session')), 404)
+        ev = db['sessions'][s]['events']
+        if rest == '/events' and m == 'POST':
+            b = body['events'][0]
+            if flag('drop-post'): os.remove(f'{DIR}/drop-post'); e = add(s, **b); threading.Thread(target=answer, args=(s, e, e['content'][0]['text']), daemon=True).start(); self.close_connection = True; return self.connection.shutdown(2)        # 받았다는 답 없이 끊는다
+            if flag('drop-stream') and b['type'] == 'user.message': os.remove(f'{DIR}/drop-stream'); drop.add(s)
+            e = add(s, **b)
+            if e['type'] == 'user.message': threading.Thread(target=answer, args=(s, e, e['content'][0]['text']), daemon=True).start()
+            return self.out(dict(events=[dict(id=e['id'])]))
+        if rest == '/events': return self.out(dict(data=[e for e in ev if e['type'] in q['types'][0].split(',')]))
+        if rest == '/events/stream':
+            self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Connection', 'close'); self.end_headers()
+            at, after, old = 0, int(q['after_seq'][0]), len(ev)
+            try:
+                while True:
+                    with news:
+                        while at >= len(ev): news.wait(5)
+                        some, at = ev[at:], len(ev)
+                    for i, e in enumerate(some, at - len(some)):
+                        if e['seq'] > after if 'seq' in e else i >= old: self.wfile.write(b'data: ' + json.dumps(e, ensure_ascii=False).encode() + b'\n\n')
+                    self.wfile.flush()
+                    if s in drop and any(e.get('type') == 'event_delta' for e in some): drop.discard(s); return        # 답하는 중에 연결을 끊는다
+            except (BrokenPipeError, ConnectionResetError): return
+        self.out(dict(id=s, agent=dict(model='solar-mini-4-5')))
+    do_GET = do_POST = do_PUT = go
+srv = ThreadingHTTPServer(('127.0.0.1', 0), H); srv.daemon_threads = True
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+with open(os.environ['API_READY_FILE'] + '.tmp', 'w') as f: json.dump(dict(base_url=f'http://127.0.0.1:{srv.server_port}'), f)
+os.replace(os.environ['API_READY_FILE'] + '.tmp', os.environ['API_READY_FILE'])
+log('server', start=os.getpid())
+sys.stdin.read(); log('server', bye=os.getpid())

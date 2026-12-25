@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask All: 질문은 한 번, 답은 네 개</title>
+<meta name="description" content="SolarWorks, Hermes, Daum AI, Freebuff에 한꺼번에 묻고 답을 나란히 보는 Mac 앱입니다. 무료 오픈소스입니다.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:title" content="Ask All: 질문은 한 번, 답은 네 개!">
+<meta property="og:description" content="SolarWorks, Hermes, Daum AI, Freebuff에 한꺼번에 묻고 답을 나란히 보는 Mac 앱입니다.">
+<meta property="og:image" content="https://raw.githubusercontent.com/hunkim/askall/main/public/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#26335c">
+<link rel="icon" href="icon.png" type="image/png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+/* 색은 앱(Sources/Theme.swift)과 같다. 이름표 넷의 색은 화면 사진에 보이는 색이다. */
+:root {
+  color-scheme: light dark;
+  --page: #f7f9fd; --card: #ffffff; --inset: #edf1f9; --line: #d6deed;
+  --ink: #1d2848; --soft: #5a6684; --link: #2a62f5;
+  --navy-top: #26335c; --navy: #0d1326; --on-navy: #f3f6fc; --on-navy-soft: #b4c0dc;
+  --solar: #f6c45f; --hermes: #72d9c1; --daum: #88b0f9; --freebuff: #c3a7f9;
+  --side: clamp(20px, 4vw, 48px);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0c1122; --card: #172038; --inset: #202b49; --line: #2d3959;
+    --ink: #eef2fc; --soft: #a9b5d2; --link: #8db8ff;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 400 17px/1.65 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Segoe UI", sans-serif;
+  word-break: keep-all; overflow-wrap: break-word;
+}
+img, svg { display: block; max-width: 100%; height: auto; }
+h1, h2, h3, p, ol, ul, dl, dd, table { margin: 0; }
+h1, h2, h3 { letter-spacing: -.02em; line-height: 1.25; text-wrap: balance; }
+h2 { font-size: clamp(27px, 3.2vw, 36px); font-weight: 800; }
+h3 { font-size: 21px; font-weight: 750; }
+p { text-wrap: pretty; }
+a { color: var(--link); text-underline-offset: .2em; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid #7db1ff; outline-offset: 3px; border-radius: 6px; }
+code { font: 500 .88em ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--inset); padding: .15em .45em; border-radius: 6px; white-space: nowrap; }
+
+/* ── 첫 화면: 앱 아이콘을 펼친 모양. 질문 하나가 네 갈래로 흘러 진짜 화면의 이름표로 이어진다 */
+.hero { position: relative; color: var(--on-navy); }
+.hero::before {                                    /* 남색 판. 화면 사진의 중간까지 내려온다 */
+  content: ""; position: absolute; inset: 0 0 clamp(120px, 19vw, 300px); z-index: -1;
+  background: radial-gradient(60% 46% at 50% 58%, rgb(143 176 255 / .3), transparent), linear-gradient(var(--navy-top), var(--navy));
+}
+.top { display: flex; align-items: center; justify-content: space-between; padding: 18px var(--side); font-size: 16px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 750; }
+.brand img { width: 34px; height: 34px; }
+.top a { color: var(--on-navy); }
+.pitch { max-width: 900px; margin: clamp(20px, 3.4vw, 44px) auto clamp(28px, 3vw, 40px); padding: 0 var(--side); text-align: center; }
+h1 { font-size: clamp(34px, 5vw, 54px); font-weight: 850; line-height: 1.18; }
+.pitch p { margin-top: 16px; font-size: clamp(17px, 1.5vw, 19px); color: var(--on-navy); }
+.get {
+  display: inline-flex; align-items: center; gap: 10px; margin-top: 26px; padding: 14px 24px 14px 20px;
+  border-radius: 999px; background: #2f66f6; color: #fff; font-size: 18px; font-weight: 700; line-height: 1.3; text-decoration: none;
+}
+.get:hover { background: #2558e8; }
+.get:active { background: #1d49c9; }
+.get:focus-visible { border-radius: 999px; }
+.pitch .meta { margin-top: 12px; font-size: 15px; color: var(--on-navy-soft); }
+.pitch .phone { display: none; font-size: 15px; color: var(--on-navy-soft); margin-top: 6px; }
+
+.stage { width: min(1480px, 100% - 2 * var(--side)); margin: 0 auto; }
+.flow { position: relative; z-index: 1; width: 100%; overflow: visible; pointer-events: none; margin-bottom: calc(-48 / 1480 * 100%); }
+.flow path { fill: none; }
+.sent { stroke: #fff; stroke-linecap: round; opacity: 0; }          /* 질문이 네 갈래로 흘러가는 작은 빛. 움직임이 없어도 갈래는 늘 보인다 */
+.flow text { font-weight: 600; fill: #1d2848; }
+.shot img { width: 100%; }
+.shot { filter: drop-shadow(0 24px 40px rgb(8 14 34 / .28)); }
+.flow.small, .tags { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .sent { opacity: 1; }
+  .sent path { stroke-dasharray: .05 2; stroke-dashoffset: 1; animation: sent 2.2s .4s 2 backwards; }          /* 두 번 흐르고 멈춘다 */
+  @keyframes sent {
+    0% { stroke-dashoffset: 0; opacity: 1; animation-timing-function: cubic-bezier(.45, .05, .5, 1); }
+    52% { stroke-dashoffset: -.95; opacity: 1; }
+    60%, 100% { stroke-dashoffset: -.95; opacity: 0; }
+  }
+}
+
+/* ── 본문 */
+main section { width: min(1120px, 100% - 2 * var(--side)); margin: clamp(72px, 9vw, 120px) auto 0; }
+section > h2 + p { margin-top: 14px; max-width: 42em; }
+.keep { white-space: nowrap; }
+.crop { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--card); }
+.crop img { width: 100%; }
+.ask { display: grid; grid-template-columns: 5fr 6fr; gap: 16px 48px; align-items: start; }
+.ask .crop { grid-column: 1 / -1; margin-top: 20px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; }
+.pair h2 { font-size: clamp(23px, 2.4vw, 28px); margin-top: 24px; }
+.pair p { margin-top: 10px; }
+
+.steps { list-style: none; padding: 0; margin-top: 32px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px 40px; }
+.steps p { margin-top: 8px; }
+.table { margin-top: 44px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); overflow: hidden; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; vertical-align: middle; padding: 16px 20px; font-weight: 400; }
+tr + tr > * { border-top: 1px solid var(--line); }
+tbody th { width: 164px; }
+.tag { display: inline-block; padding: 4px 14px; border-radius: 999px; background: var(--c); color: #1d2848; font-size: 16px; font-weight: 700; line-height: 1.5; white-space: nowrap; }
+.solar { --c: var(--solar); } .hermes { --c: var(--hermes); } .daum { --c: var(--daum); } .freebuff { --c: var(--freebuff); }
+
+.keys { margin-top: 28px; display: flex; flex-wrap: wrap; gap: 14px 32px; }
+.keys div { display: flex; align-items: center; gap: 10px; }
+kbd { font: 600 15px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 8px 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 8px; background: var(--card); white-space: nowrap; }
+
+.warn { margin-top: 32px; padding: clamp(22px, 3vw, 32px); border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+.warn p { margin-top: 10px; max-width: 46em; }
+.know { margin-top: 36px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px 40px; }
+.know p { margin-top: 8px; }
+
+.end { margin-top: clamp(80px, 10vw, 136px); background: linear-gradient(var(--navy-top), var(--navy)); color: var(--on-navy); }
+.end > div { width: min(1120px, 100% - 2 * var(--side)); margin: 0 auto; padding: clamp(56px, 7vw, 88px) 0 40px; }
+.end a:not(.get) { color: #a9c6ff; }
+.end p { margin-top: 14px; max-width: 40em; }
+.end small { display: block; margin-top: clamp(48px, 6vw, 72px); font-size: 14px; line-height: 1.7; color: var(--on-navy-soft); }
+
+@media (max-width: 900px) {
+  .ask { grid-template-columns: 1fr; }
+  .ask > p { margin-top: 0; }
+  .pair, .know, .steps { grid-template-columns: 1fr; }
+  .pair { gap: 56px; }
+}
+@media (max-width: 720px) {
+  .pitch .phone { display: block; text-wrap: balance; }
+  br.wide { display: none; }
+  .flow.wide { display: none; }
+  .flow.small { display: block; margin-bottom: -5px; }
+  .tags { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); justify-items: center; }
+  .tags .tag { font-size: min(13px, 3.75vw); padding: 4px 0; width: 82px; max-width: 97%; text-align: center; letter-spacing: -.02em; }
+  .stage { width: min(460px, 100% - 24px); }
+  .hero::before { bottom: 190px; }
+  .shot { margin: 18px calc(50% - 50vw) 0; overflow-x: auto; filter: none; padding: 0 16px 8px; }   /* 화면 사진은 옆으로 밀어서 본다 */
+  .shot img { width: 940px; max-width: none; }
+  .ask .crop { overflow-x: auto; }
+  .ask .crop img { width: 640px; max-width: none; }
+  thead { display: none; }
+  table, tbody, tr, tbody th, td { display: block; width: auto; }
+  tr { padding: 18px 20px; }
+  tr + tr { border-top: 1px solid var(--line); }
+  tr + tr > * { border-top: 0; }
+  th, td { padding: 0; }
+  td { margin-top: 8px; }
+}
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="top">
+    <span class="brand"><img src="icon.png" width="34" height="34" alt="">Ask All</span>
+    <a href="https://github.com/hunkim/askall">GitHub</a>
+  </div>
+
+  <div class="pitch">
+    <h1>질문은 한 번, 답은 네 개!</h1>
+    <p>SolarWorks, Hermes, Daum AI, Freebuff에 한꺼번에 묻고 답을 나란히 보는 Mac&nbsp;앱입니다. <br class="wide">복사해서 붙여 넣는 일은 이제 그만하셔요!</p>
+    <a class="get" href="https://github.com/hunkim/askall/releases/latest/download/AskAll.dmg">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 9 10 13.5 14.5 9M4 17h12"/></svg>Mac용 내려받기</a>
+    <p class="meta">무료 오픈소스, macOS 14 이상, Apple 칩</p>
+    <p class="phone">휴대폰으로 보고 계시면 Mac에서 이 주소를 열어 주셔요.</p>
+  </div>
+
+  <div class="stage">
+    <svg class="flow wide" viewBox="0 0 1480 276" aria-hidden="true">
+      <defs>
+        <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="80" x2="0" y2="270"><stop stop-color="#fff1cf"/><stop offset="1" stop-color="#f6c45f"/></linearGradient>
+        <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="80" x2="0" y2="270"><stop stop-color="#d5fbf1"/><stop offset="1" stop-color="#72d9c1"/></linearGradient>
+        <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="0" y1="80" x2="0" y2="270"><stop stop-color="#dce9ff"/><stop offset="1" stop-color="#88b0f9"/></linearGradient>
+        <linearGradient id="d" gradientUnits="userSpaceOnUse" x1="0" y1="80" x2="0" y2="270"><stop stop-color="#f1e6ff"/><stop offset="1" stop-color="#c3a7f9"/></linearGradient>
+      </defs>
+      <g stroke-width="90">
+        <path stroke="url(#a)" d="M530 56C530 190 191.5 120 191.5 262V276"/>
+        <path stroke="url(#d)" d="M950 56C950 190 1288 120 1288 262V276"/>
+        <path stroke="url(#b)" d="M670 56C670 180 557 140 557 262V276"/>
+        <path stroke="url(#c)" d="M810 56C810 180 923 140 923 262V276"/>
+      </g>
+      <g class="sent" stroke-width="14"><path pathLength="1" d="M530 56C530 190 191.5 120 191.5 262V276"/><path pathLength="1" d="M950 56C950 190 1288 120 1288 262V276"/><path pathLength="1" d="M670 56C670 180 557 140 557 262V276"/><path pathLength="1" d="M810 56C810 180 923 140 923 262V276"/></g>
+      <rect x="430" y="8" width="620" height="88" rx="44" fill="#fff"/>
+      <text x="474" y="62" font-size="29">이번 주말 부산 1박 2일 일정 짜줘</text>
+      <circle cx="1006" cy="52" r="30" fill="#1d2848"/>
+      <path d="M1006 65V41M995 51l11-11 11 11" stroke="#fff" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round"/>
+    </svg>
+
+    <svg class="flow small" viewBox="0 0 360 150" aria-hidden="true">
+      <defs>
+        <linearGradient id="e" gradientUnits="userSpaceOnUse" x1="0" y1="44" x2="0" y2="146"><stop stop-color="#fff1cf"/><stop offset="1" stop-color="#f6c45f"/></linearGradient>
+        <linearGradient id="f" gradientUnits="userSpaceOnUse" x1="0" y1="44" x2="0" y2="146"><stop stop-color="#d5fbf1"/><stop offset="1" stop-color="#72d9c1"/></linearGradient>
+        <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="44" x2="0" y2="146"><stop stop-color="#dce9ff"/><stop offset="1" stop-color="#88b0f9"/></linearGradient>
+        <linearGradient id="h" gradientUnits="userSpaceOnUse" x1="0" y1="44" x2="0" y2="146"><stop stop-color="#f1e6ff"/><stop offset="1" stop-color="#c3a7f9"/></linearGradient>
+      </defs>
+      <g stroke-width="38">
+        <path stroke="url(#e)" d="M96 30C96 100 45 80 45 142V150"/>
+        <path stroke="url(#h)" d="M264 30C264 100 315 80 315 142V150"/>
+        <path stroke="url(#f)" d="M152 30C152 95 135 85 135 142V150"/>
+        <path stroke="url(#g)" d="M208 30C208 95 225 85 225 142V150"/>
+      </g>
+      <g class="sent" stroke-width="7"><path pathLength="1" d="M96 30C96 100 45 80 45 142V150"/><path pathLength="1" d="M264 30C264 100 315 80 315 142V150"/><path pathLength="1" d="M152 30C152 95 135 85 135 142V150"/><path pathLength="1" d="M208 30C208 95 225 85 225 142V150"/></g>
+      <rect x="30" y="2" width="300" height="50" rx="25" fill="#fff"/>
+      <text x="50" y="33" font-size="16">이번 주말 부산 1박 2일 일정 짜줘</text>
+      <circle cx="305" cy="27" r="17" fill="#1d2848"/>
+      <path d="M305 34.5v-14M298.5 26.5l6.5-6.5 6.5 6.5" stroke="#fff" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+    </svg>
+    <div class="tags" aria-hidden="true"><span class="tag solar">SolarWorks</span><span class="tag hermes">Hermes</span><span class="tag daum">Daum AI</span><span class="tag freebuff">Freebuff</span></div>
+
+    <div class="shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="app-dark-1280.webp 1280w, app-dark.webp 2400w" sizes="(max-width: 720px) 940px, (min-width: 1580px) 1480px, 94vw">
+        <img src="app-light.webp" srcset="app-light-1280.webp 1280w, app-light.webp 2400w" sizes="(max-width: 720px) 940px, (min-width: 1580px) 1480px, 94vw" width="2400" height="1200" fetchpriority="high"
+             alt="Ask All 창. 부산 여행 일정을 묻는 질문 하나에 SolarWorks, Hermes, Daum AI, Freebuff가 네 칸에서 나란히 답했습니다. 칸마다 입력창이 있고 맨 아래에 모두에게 묻는 입력창이 있습니다.">
+      </picture>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="ask">
+    <h2>한 번에 모두에게,<br>또는 한 곳에만</h2>
+    <p>맨 아래 입력창에 쓰면 네 곳이 동시에 답합니다. 마음에 드는 답이 있으면 그 칸의 입력창에서 거기에만 더 물어보셔요. 대화는 칸마다 그대로 이어집니다.</p>
+    <div class="crop"><picture>
+      <source media="(prefers-color-scheme: dark)" srcset="ask-dark.webp">
+      <img src="ask-light.webp" width="1700" height="280" loading="lazy" alt="Hermes 칸의 입력창에 ‘표를 캘린더에 넣을 파일로도 만들어 줘’라고 썼습니다. 그 아래에는 모두에 이어서 묻는 입력창이 있습니다.">
+    </picture></div>
+  </section>
+
+  <section class="pair">
+    <div>
+      <div class="crop"><picture>
+        <source media="(prefers-color-scheme: dark)" srcset="file-dark.webp">
+        <img src="file-light.webp" width="700" height="600" loading="lazy" alt="답변 안의 ‘부산 1박 2일.pdf’ 아래에 ‘눌러서 열기’ 버튼이 붙어 있습니다.">
+      </picture></div>
+      <h2>만들어 준 파일은 바로 열기</h2>
+      <p>PDF, 웹페이지, 표를 만들어 달라고 해 보셔요. 답 바로 아래에 여는 버튼이 붙습니다. 각 프로그램이 원래 쓰는 도구를 그대로 쓰기 때문에 웹 검색도, 문서 만들기도 잘됩니다.</p>
+    </div>
+    <div>
+      <div class="crop"><picture>
+        <source media="(prefers-color-scheme: dark)" srcset="card-dark.webp">
+        <img src="card-light.webp" width="700" height="600" loading="lazy" alt="‘실행해도 될까요?’라는 승인 카드에 실행할 명령과 이유, 한 번 허용과 거절 버튼이 있습니다.">
+      </picture></div>
+      <h2>위험할 수 있는 일은 먼저 묻기</h2>
+      <p>SolarWorks와 Hermes는 위험할 수 있는 명령을 실행하기 전에 멈추고 묻습니다. 무엇을 하려는지 읽어 보고 정하셔요. Freebuff는 묻지 않으니 아래 <a class="keep" href="#know">꼭 알아 두셔요</a>를 먼저 봐 주셔요.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>시작은 이렇게 하시면 됩니다</h2>
+    <ol class="steps">
+      <li><h3>(1) 앱 설치하기</h3><p>AskAll.dmg를 내려받아 열고, Ask All을 응용 프로그램 폴더로 끌어 놓습니다.</p></li>
+      <li><h3>(2) 프로그램 준비하기</h3><p>쓰고 싶은 것만 있으면 됩니다. 없는 칸에는 설치 안내가 나오고, 나머지는 그대로 답합니다.</p></li>
+      <li><h3>(3) 물어보기</h3><p>로그인이 필요한 칸에는 로그인 단추가 나옵니다. 이제 질문을 쓰고 Enter!</p></li>
+    </ol>
+    <div class="table"><table>
+      <thead class="hidden"><tr><th scope="col">프로그램</th><th scope="col">어떤 프로그램인가요</th><th scope="col">준비할 것</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><span class="tag solar">SolarWorks</span></th><td>브라우저, 터미널, 문서 도구를 써서 답합니다.</td><td><a href="https://github.com/UpstageAI/solar-work-release/releases/latest">SolarWorks 앱</a>을 설치합니다.</td></tr>
+        <tr><th scope="row"><span class="tag hermes">Hermes</span></th><td>내 Hermes 설정과 도구 그대로 답합니다.</td><td><a href="https://hermes-agent.nousresearch.com/docs">Hermes Agent</a>를 설치하고 모델을 정합니다.</td></tr>
+        <tr><th scope="row"><span class="tag daum">Daum AI</span></th><td>ai.daum.net이 답합니다.</td><td>준비 없이 바로 답합니다.</td></tr>
+        <tr><th scope="row"><span class="tag freebuff">Freebuff</span></th><td>광고를 보면서 무료로 쓰는 에이전트입니다.</td><td>터미널에서 <code>npm install -g freebuff</code></td></tr>
+      </tbody>
+    </table></div>
+    <dl class="keys">
+      <div><dt><kbd>Enter</kbd></dt><dd>보내기</dd></div>
+      <div><dt><kbd>Shift + Enter</kbd></dt><dd>줄바꿈</dd></div>
+      <div><dt><kbd>⌘ N</kbd></dt><dd>모두 새 대화</dd></div>
+      <div><dt><kbd>⌘ .</kbd></dt><dd>모두 중지</dd></div>
+      <div><dt><kbd>⌘ L</kbd></dt><dd>맨 아래 입력창으로</dd></div>
+    </dl>
+  </section>
+
+  <section id="know">
+    <h2>꼭 알아 두셔요</h2>
+    <div class="warn">
+      <h3>Freebuff는 조심해서 켜 주셔요</h3>
+      <p>freebuff는 명령을 실행하거나 파일을 고치기 전에 승인을 묻지 않습니다. 또 <a href="https://freebuff.com/terms-of-service">freebuff 약관</a>은 허락 없이 다른 프로그램을 거쳐 쓰는 것을 제한합니다. 이 앱에서 쓰면 <strong>freebuff 계정이 막힐 수도 있습니다.</strong></p>
+      <p>그래서 처음에는 꺼져 있고, 직접 켜야 움직입니다. 걱정되시면 켜지 마셔요. 나머지 세 곳만으로도 잘됩니다.</p>
+    </div>
+    <div class="know">
+      <div><h3>질문은 각 서비스로 바로 갑니다</h3><p>Ask All에는 서버가 없고, 아무것도 모으지 않습니다. 보낸 질문은 각 서비스의 약관과 개인정보 처리방침을 따릅니다.</p></div>
+      <div><h3>권한은 함께 씁니다</h3><p>폴더나 캘린더 같은 macOS 권한을 허용하면 SolarWorks, Hermes, Freebuff가 모두 쓸 수 있습니다. 필요할 때만 허용해 주셔요.</p></div>
+      <div><h3>공식 앱이 아닙니다</h3><p>각 서비스와 따로 만든 앱입니다. 서비스 화면이 바뀌면 잠시 안 될 수도 있습니다. 알려 주시면 고쳐 보겠습니다.</p></div>
+    </div>
+  </section>
+</main>
+
+<footer class="end"><div>
+  <h2>코드도 모두 공개합니다</h2>
+  <p>어떻게 만들었는지 보시고, 마음껏 고쳐 쓰셔도 됩니다. 불편한 점이나 아이디어는 <a href="https://github.com/hunkim/askall/issues">GitHub</a>에 남겨 주셔요. 잘 고민해서 반영해 보겠습니다. 많이 사용해주셔요! 🙏</p>
+  <a class="get" href="https://github.com/hunkim/askall/releases/latest/download/AskAll.dmg">
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 9 10 13.5 14.5 9M4 17h12"/></svg>Mac용 내려받기</a>
+  <small>© 2026 Sung Kim. <a href="https://github.com/hunkim/askall/blob/main/LICENSE">MIT 라이선스</a>입니다. SolarWorks, Hermes, Daum, Freebuff의 이름과 상표는 각 회사의 것입니다. 화면의 답변은 앱을 보여 드리려고 만든 예시입니다.</small>
+</div></footer>
+
+</body>
+</html>

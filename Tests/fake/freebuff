@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""freebuff 흉내. 받은 질문과 실행한 명령을 $FAKE_DIR/freebuff.log에 남기고, 대화는 진짜처럼 $STRESS_MANICODE 아래에 저장한다."""
+import glob, json, os, re, select, signal, sys, termios, time, tty
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from common import *
+old = termios.tcgetattr(0); tty.setraw(0)
+out = lambda s: (sys.stdout.write(s.replace('\n', '\r\n')), sys.stdout.flush())
+note = lambda **k: log('freebuff', **k)
+lines, text, until, buf, paste, attached, armed = [], '', 0, b'', False, '', 0
+login, taken, asking, focused = flag('fb-login'), flag('fb-taken'), False, True
+chats = f"{os.environ.get('STRESS_MANICODE', '.')}/projects/{os.path.basename(os.getcwd())}/chats"
+def new_chat():
+    global chat, talk
+    chat, talk = f'{chats}/{time.strftime("%Y-%m-%dT%H-%M-%S", time.gmtime())}.{int(time.time() * 1000) % 1000:03}Z', []; os.makedirs(chat, exist_ok=True)
+def save_chat():
+    if flag('fb-mute'): return            # 저장 방식이 바뀐 새 freebuff
+    with open(chat + '/chat-messages.json', 'w') as f: json.dump(talk, f, ensure_ascii=False)
+def asked(q):
+    n = len(talk); long = len(q) > 2000
+    talk.append(dict(id=f'user-{time.time()}', variant='user', content='' if long else q, timestamp='10:19 AM', **({'textAttachments': [{'id': 'a', 'content': q}]} if long else {})))
+    save_chat(); talk.append(dict(id=f'ai-{time.time()}', variant='ai', content='', blocks=[], timestamp='10:19 AM', metadata={'allowInlineAds': True}))
+def answered(q, stopped=False):
+    m, past = talk[-1], [t['content'] for t in talk[:-2] if t['variant'] == 'user']
+    b = [dict(type='text', content='질문을 살펴보겠습니다.', textType='reasoning')]
+    if '파일' in q:
+        open('메모.html', 'w').write('<p>ok'); b += [dict(type='text', content='파일을 만듭니다.', textType='text'), dict(type='tool', toolCallId=f't{time.time()}', toolName='write_file', input={'path': '메모.html'}, agentId='main-agent', output='ok')]
+    b.append(dict(type='text', content='\n\n' + reply(q, past), textType='text'))
+    if stopped: b = b[:1] + [dict(type='text', content='[response interrupted]')]
+    if '권해' in q: b.append(dict(type='tool', toolCallId='f1', toolName='suggest_followups', input={'followups': [{'prompt': '권한 질문의 긴 글', 'label': '권한 질문'}]}, output=''))
+    if '빈 답' in q: talk.pop(); return save_chat()          # 답 없이 끝났다
+    if flag('fb-offer'): talk.append(dict(id=f'sys-{time.time()}', variant='ai', content='', blocks=[{'type': 'sponsored-proposal', 'proposal': {'headline': 'Add Acme to this repo'}}], timestamp='10:19 AM'))
+    if '안내' in q: talk.append(dict(id=f'sys-{time.time()}', variant='ai', content='Ended your previous session.', timestamp='10:19 AM'))
+    m.update(blocks=b, isComplete=True, **({'userError': '사용할 수 없는 모델입니다'} if '고장' in q else {'completionTime': '1s'})); save_chat()
+if '--continue' in sys.argv and glob.glob(chats + '/*/chat-messages.json'):
+    chat = os.path.dirname(max(glob.glob(chats + '/*/chat-messages.json'), key=os.path.getmtime)); talk = json.load(open(chat + '/chat-messages.json'))
+else: new_chat()
+def ad():        # 입력줄 위의 광고. 진짜와 같은 상자, 굵은 제목, 바탕색 단추, 밑줄 친 주소
+    w = os.get_terminal_size().columns - 4; line = lambda s, n: '\x1b[90m│\x1b[0m ' + s + ' ' * (w - 4 - n) + ' \x1b[90m│\x1b[0m'
+    return '\n'.join(['\x1b[90m╭' + '─' * (w - 2) + '╮\x1b[0m', line('\x1b[1mGet the Test app\x1b[0m' + ' ' * (w - 4 - 18) + 'Ad', w - 4), line('The best way to test, on', 24), line('Mac and Linux.', 14),
+        line('\x1b[1;30;48;2;107;114;128m Get it free \x1b[0m \x1b[4mexample.com\x1b[0m', 25), '\x1b[90m╰' + '─' * (w - 2) + '╯\x1b[0m']) + '\n'
+def offer():     # 광고주의 작업을 이 폴더에서 돌리겠다는 제안
+    w = os.get_terminal_size().columns - 4; line = lambda s, n: '│ ' + s + ' ' * (w - 4 - n) + ' │'
+    return '\n'.join(['┌' + '─' * (w - 2) + '┐', line('\x1b[1mAcme\x1b[0m' + ' ' * (w - 4 - 13) + 'SPONSORED', w - 4), line('Add Acme to this repo', 21), line('\x1b[1m[ Set it up ]\x1b[0m  Not now', 22), '└' + '─' * (w - 2) + '┘']) + '\n'
+for s in (signal.SIGHUP, signal.SIGTERM): signal.signal(s, lambda n, _: (note(killed=n), os._exit(1)))
+def draw():
+    hint = 'Add to the current task' if until else 'Enter a coding task'
+    if asking == 'model': return out('\x1b[2J\x1b[HPick a model\n> Solar Pro 4\n  Other')
+    if asking: return out('\x1b[2J\x1b[HYour paid session is in use elsewhere.\nEnter: take over  Esc: back to draft')
+    out('\x1b[2J\x1b[H' + ('Press ENTER to login...' if login else '\n'.join(lines[-20:]) + '\n----\n' + (ad() if flag('fb-ad') else offer() if flag('fb-offer') else '') + (f'📄 {len(attached)} chars\n' if attached else '') + '> ' + (text or hint) + '\n----\nSolar'))
+def send():
+    global text, until, lines, asking, attached, current
+    q, text = (attached + text).strip(), ''; attached = ''
+    if q.startswith('!'): return note(shell=q[1:])
+    if q == '/new': lines = []; new_chat(); return note(new=True)
+    if q == '/model': asking = 'model'; return note(command=q)
+    if q.startswith('/') or q in ('exit', 'help', 'logout', 'new'): return note(command=q)
+    if not q: return
+    if taken: asking, text = True, q; return
+    note(q=q, busy=bool(until)); lines.append('Q ' + q[:200]); until = time.time() + (60 if '오래' in q else 1.5); current = q; asked(q)
+    if q == '죽기': note(crash=True); os._exit(9)
+out('\x1b[?1049h\x1b[?2004h\x1b[?1004h'); draw()
+note(start=os.getpid(), args=sys.argv[1:], term=os.environ.get('TERM'), size=list(os.get_terminal_size()), tty=os.isatty(0))
+if flag('fb-deaf'): signal.signal(signal.SIGHUP, signal.SIG_IGN); signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(600)
+while True:
+    if select.select([0], [], [], 0.05)[0]:
+        try: d = os.read(0, 4096)
+        except OSError: break
+        if not d: break
+        buf += d
+        while buf:
+            if buf.startswith(b'\x1b[200~'): paste, buf, got = True, buf[6:], ''; continue
+            if buf.startswith(b'\x1b[201~'):
+                paste, buf = False, buf[6:]
+                if len(got) > 2000: attached = got
+                else: text += got
+                continue
+            if buf[:3] in (b'\x1b[I', b'\x1b[O') and not paste: focused = buf[2:3] == b'I'; buf = buf[3:]; continue
+            if buf[:1] == b'\x03' and not paste:
+                buf = buf[1:]
+                if text or attached: text = attached = ''; note(cleared=True); continue
+                if until: until = 0; answered(current, True); note(stop='ctrl-c'); continue
+                if time.time() - armed < 3: note(bye=True); out('\x1b[?1049l'); termios.tcsetattr(0, termios.TCSANOW, old); sys.exit(0)
+                armed = time.time(); continue
+            if (m := re.match(rb'\x1b\[<0;(\d+);(\d+)([Mm])', buf)) and not paste:
+                if m[3] == b'm': note(click=[int(m[1]), int(m[2])])
+                buf = buf[m.end():]; continue
+            if asking == 'model' and buf[:1] in (b'\x1b', b'\r'): asking = False; buf = buf[1:]; continue
+            if asking and buf[:1] in (b'\x1b', b'\r'):
+                asking = False; took = buf[:1] == b'\r'; note(take_over=took); buf = buf[1:]
+                if took: taken = False; send()
+                continue
+            if buf[:1] == b'\x1b' and not paste:
+                if until: lines.append('(stopped)'); answered(current, True); note(stop='esc'); until = 0
+                buf = b'' if len(buf) == 1 else buf[1:]; continue
+            if buf[:1] == b'\r' and not paste:
+                buf = buf[1:]
+                if not focused or flag('fb-stuck'): note(ignored_enter=True)     # 진짜 freebuff도 초점이 없으면 무시한다
+                elif login: login = False; note(login=True)
+                else: send()
+                continue
+            n = next((i for i in range(1, 5) if buf[:i].decode('utf8', 'ignore')), None) if buf[0] > 127 else 1
+            if n is None or len(buf) < n: break
+            c = buf[:n].decode('utf8').replace('\r', '\n'); buf = buf[n:]
+            if paste: got += c
+            else: text += c
+        draw()
+    if until and time.time() > until: lines.append('A done'); answered(current); until = 0; draw()

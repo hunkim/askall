@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- 이 파일에 든 스크립트만 돌고, 어디에도 접속하지 않는다 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-askall'; style-src file: 'unsafe-inline'">
+<link rel="stylesheet" href="xterm.css">
+<style>
+  /* 한글은 두 칸을 차지하는데 글자가 그보다 좁아 벌어져 보인다. 칸에 맞게 키운다 */
+  @font-face { font-family: Hangul; src: local('AppleSDGothicNeo-Regular'); size-adjust: 122%; unicode-range: U+1100-11FF, U+3130-318F, U+AC00-D7A3 }
+  @font-face { font-family: Hangul; font-weight: bold; src: local('AppleSDGothicNeo-Bold'); size-adjust: 122%; unicode-range: U+1100-11FF, U+3130-318F, U+AC00-D7A3 }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fff }
+  #t { position: absolute; inset: 0 8px 8px 12px }
+  .xterm .xterm-viewport { background: transparent !important }
+  /* 링크에 마우스를 올리면 실제 주소를 보인다 */
+  #to { position: absolute; left: 0; bottom: 0; max-width: 100%; box-sizing: border-box; padding: 3px 10px; font: 11px -apple-system; color: #5A6684; background: #F2F5FB; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  @media (prefers-color-scheme: dark) { html, body { background: #172038 } #to { color: #9CA8C8; background: #202B49 } }
+</style>
+<div id="t"></div><div id="to" hidden></div>
+<script nonce="askall" src="xterm.js"></script>
+<script nonce="askall" src="addon-fit.js"></script>
+<script nonce="askall">
+  // Sources/Freebuff.swift 와 주고받는다: in(친 글자) size(크기) screen(보이는 글) ads(광고) link(누른 링크)
+  const post = (k, v) => webkit.messageHandlers.tty.postMessage({ k, v });
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const theme = () => dark.matches
+    ? { background: '#172038', foreground: '#EEF2FC', cursor: '#C9A6FF', selectionBackground: '#3A4A78' }
+    : { background: '#FFFFFF', foreground: '#1D2848', cursor: '#7A3FE0', selectionBackground: '#DCD0FA' };
+  const box = document.getElementById('t'), to = document.getElementById('to');
+  const term = new Terminal({
+    fontFamily: 'Hangul, Menlo, "Apple SD Gothic Neo", monospace', fontSize: 12, scrollback: 2000, theme: theme(),
+    linkHandler: { activate: (_, url) => post('link', url), hover: (_, url) => { to.textContent = url; to.hidden = false; }, leave: () => { to.hidden = true; } },
+    macOptionClickForcesSelection: true,          // freebuff가 마우스를 쓰는 중에도 ⌥를 누르고 끌면 글을 고를 수 있다
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit); term.open(box); fit.fit();
+  // freebuff는 초점을 잃었다고 들으면 Enter를 무시한다. 질문은 늘 칸 밖의 입력창에서 오므로 초점 알림은 보내지 않는다
+  term.onData(d => { if (d !== '\x1b[I' && d !== '\x1b[O') post('in', d); });
+  term.onBinary(d => post('in', d));
+  term.onResize(s => post('size', [s.cols, s.rows]));
+  new ResizeObserver(() => { if (box.clientWidth > 80 && box.clientHeight > 40) fit.fit(); }).observe(box);
+  for (const e of ['contextmenu', 'dragover', 'drop']) document.addEventListener(e, x => x.preventDefault());
+  dark.addEventListener('change', () => { term.options.theme = theme(); });
+
+  // 터미널은 평소에 대화 뒤에 있다. 앞에 나와 있을 때만 글자와 마우스를 받는다
+  const show = (on, typing) => { term.textarea.disabled = !on; box.style.pointerEvents = on ? '' : 'none'; if (typing) term.focus(); };
+  show(false);
+
+  const row = y => term.buffer.active.getLine(term.buffer.active.baseY + y);         // 화면의 y번째 줄 (0부터)
+  const text = (y, a, b) => row(y)?.translateToString(true, a, b) ?? '';
+  const screen = () => Array.from({ length: term.rows }, (_, y) => text(y)).join('\n');
+
+  // 광고: 첫 줄에 Ad나 Sponsored가 적힌 상자, 또는 그런 줄. 앱이 같은 글을 자기 글꼴로 보여 준다. 대문자 SPONSORED는 작업 제안이다
+  const cell = term.buffer.active.getNullCell();
+  const find = (y, marks, from = 0) => { for (let x = from; x < term.cols; x++) if (marks.includes(row(y)?.getCell(x, cell)?.getChars() || ' ')) return x; return -1; };
+  const ads = () => {
+    const out = [];
+    for (let y = 0; y < term.rows; y++) {
+      const a = find(y, '╭┌'), b = a < 0 ? -1 : find(y, '╮┐', a + 1);
+      if (b > 0) {
+        let end = y + 1;
+        while (end < term.rows && find(end, '╰└') !== a) end++;
+        const top = end < term.rows ? text(y + 1, a + 1, b).trim() : '';
+        if (/(^|\s)Ad$|^(Sponsored|SPONSORED)\b|\b(Sponsored|SPONSORED)$/.test(top)) out.push({ rows: rows(y + 1, end, a + 1, b), offer: top.includes('SPONSORED') });
+        if (end < term.rows) y = end;
+      } else if (/^\s*Sponsored │/.test(text(y)) || /\sAd$/.test(text(y)) && pieces(y, 0, term.cols, 0)[0].look & 2) out.push({ rows: rows(y, y + 1, 0, term.cols), offer: false });
+    }
+    return out;
+  };
+  const rows = (from, to, a, b) => {
+    const base = row(from).getCell(a, cell).getBgColor(), out = [];
+    for (let y = from; y < to; y++) out.push(pieces(y, a, b, base));
+    return out.filter(r => r.length);
+  };
+  // 한 줄을 모양이 같은 토막으로 나눈다. look: 1 굵게, 2 밑줄, 4 바탕색(단추)
+  const pieces = (y, a, b, base) => {
+    const out = [];
+    let p = null, gap = 0;
+    for (let x = a; x < b; x++) {
+      if (!row(y).getCell(x, cell)?.getWidth()) continue;
+      const c = cell.getChars() || ' ', look = (cell.isBold() ? 1 : 0) + (cell.isUnderline() ? 2 : 0) + (!cell.isBgDefault() && cell.getBgColor() !== base ? 4 : 0);
+      if (c === ' ' && look < 4) { gap++; continue; }
+      if (p && p.look === look && gap < 2) p.t += ' '.repeat(gap) + c; else out.push(p = { x: x + 1, y: y + 1, t: c, look });
+      gap = 0; p.right = x >= b - 2;
+    }
+    for (const p of out) p.t = p.t.trim();
+    return out.filter(p => p.t);
+  };
+  // 광고가 그 자리에 그대로 있을 때만 누른다
+  const press = (x, y, t) => { if (text(y - 1).includes(t)) post('in', `\x1b[<0;${x};${y}M\x1b[<0;${x};${y}m`); };
+
+  let timer = 0, shown = '[]';
+  term.onWriteParsed(() => {
+    if (!timer) timer = setTimeout(() => {
+      timer = 0; post('screen', screen());
+      const now = JSON.stringify(ads());
+      if (now !== shown) post('ads', shown = now);
+    }, 150);
+  });
+  const feed = s => term.write(Uint8Array.from(atob(s), c => c.charCodeAt(0)));
+  post('open', [term.cols, term.rows]);
+</script>

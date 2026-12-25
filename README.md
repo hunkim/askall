@@ -1,0 +1,85 @@
+<img src="Design/icon.png" width="104" alt="Ask All 아이콘: 질문 하나가 네 갈래로 흐릅니다">
+
+# Ask All
+
+질문 하나를 **SolarWorks, Hermes, Daum AI, Freebuff**에 한꺼번에 보내고, 답 네 개를 나란히 보는 Mac 앱입니다. 복사해서 붙여 넣는 일은 이제 그만하셔요!
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="public/app-dark.webp">
+  <img src="public/app-light.webp" alt="질문 하나에 네 프로그램이 나란히 답한 Ask All 화면">
+</picture>
+
+**[Mac용 내려받기](https://github.com/hunkim/askall/releases/latest/download/AskAll.dmg)** (무료, macOS 14 이상, Apple 칩)
+
+> **In English:** Ask All is a free, open-source macOS app that sends one question to four AI assistants (SolarWorks, Hermes, Daum AI and Freebuff) and shows their answers side by side. The app and its documentation are in Korean.
+
+## 시작하기
+
+(1) `AskAll.dmg`를 내려받아 열고, Ask All을 응용 프로그램 폴더로 끌어 놓습니다.
+
+(2) 쓰고 싶은 프로그램을 준비합니다. 네 개가 다 있어야 하는 것은 아닙니다. 없는 프로그램의 칸에는 설치 안내가 나오고, 나머지는 그대로 답합니다.
+
+| 칸 | 준비할 것 |
+|---|---|
+| SolarWorks | [SolarWorks 앱](https://github.com/UpstageAI/solar-work-release/releases/latest)을 응용 프로그램 폴더에 설치합니다. |
+| Hermes | [Hermes Agent](https://hermes-agent.nousresearch.com/docs)를 설치하고 쓸 모델을 정합니다. 터미널에서 `hermes acp --check`가 `OK`라고 답하면 됩니다. 아니면 [ACP 설치 안내](https://hermes-agent.nousresearch.com/docs/user-guide/features/acp)를 따라 해 보셔요. |
+| Daum AI | 없습니다. 바로 답합니다. |
+| Freebuff | 터미널에서 `npm install -g freebuff`를 실행합니다. ([freebuff.com](https://freebuff.com)) |
+
+(3) 로그인이 필요한 칸에는 로그인 단추가 나옵니다. 브라우저나 그 칸 안에서 직접 로그인하시면 됩니다.
+
+## 쓰기
+
+맨 아래 입력창은 **모두에게**, 칸마다 있는 입력창은 **그 칸에만** 묻습니다. 다음 질문은 같은 대화에 이어지고, 답하는 중에 보낸 질문은 앞의 답이 끝나면 차례로 나갑니다.
+
+| 키 | 하는 일 |
+|---|---|
+| Enter | 보내기 |
+| Shift+Enter, Option+Enter | 줄바꿈 |
+| ⌘N | 모두 새 대화 |
+| ⌘. | 모두 중지 |
+| ⌘L | 맨 아래 입력창으로 |
+
+- 이름표에는 `Hermes: Solar Mini 4.5`처럼 지금 쓰는 모델이 나옵니다. 모델은 각 프로그램에서 고른 것을 그대로 씁니다. (Daum AI는 모델 이름을 알려 주지 않습니다.)
+- 답에 파일이 나오면 바로 아래에 여는 버튼이 붙습니다. 문서, 그림, 음성은 바로 열리고, 실행될 수 있는 파일은 Finder에서 보여 주기만 합니다.
+- 만든 파일은 `~/Library/Application Support/AskAll/work` 아래의 프로그램별 폴더에 있습니다.
+
+## 꼭 알아 두셔요
+
+SolarWorks, Hermes, Freebuff는 글만 쓰는 것이 아니라 **여러분의 Mac에서 명령을 실행하고 파일을 고칩니다.**
+
+- **SolarWorks와 Hermes**는 위험할 수 있는 일을 하기 전에 화면에서 승인을 묻습니다. 무엇을 실행하는지 읽어 보고 허용해 주셔요. ‘묻지 않기’를 고르면 그 명령만이 아니라 같은 종류의 명령을 모두 허용합니다.
+- **Freebuff는 승인을 묻지 않습니다.** 그래서 처음 한 번은 이 사실을 알리고, 직접 켜야 움직입니다. 또 [freebuff 약관](https://freebuff.com/terms-of-service)은 허락 없이 다른 프로그램을 거쳐 쓰는 것을 제한합니다. **이 앱에서 쓰면 freebuff 계정이 막힐 수도 있으니**, 걱정되시면 이 칸은 켜지 마셔요.
+- **macOS 권한은 함께 씁니다.** 폴더, 캘린더, 화면 기록 같은 권한을 Ask All에 허용하면 세 프로그램이 모두 쓸 수 있습니다. 필요할 때만 허용하고, 시스템 설정의 ‘개인정보 보호 및 보안’에서 언제든 끌 수 있습니다.
+- **창을 닫으면** 앱이 켠 프로그램도 끝납니다. 다만 Hermes가 브라우저나 컴퓨터를 다루려고 켠 보조 프로그램과 백그라운드 명령은 터미널에서 쓸 때처럼 남습니다.
+
+이 앱은 각 서비스의 공식 앱이 아닙니다. 이름과 상표는 각 회사의 것입니다.
+
+## 개인정보
+
+- 이 앱에는 서버가 없고, 아무것도 모으지 않습니다. 질문은 여러분의 Mac에서 각 서비스로 바로 가고, 그다음은 각 서비스의 약관과 개인정보 처리방침을 따릅니다.
+- 앱은 질문과 답을 따로 기록하지 않습니다. 대화는 각 프로그램이 평소처럼 저장합니다. 앱은 켜짐, 꺼짐, 오류만 이 Mac의 시스템 로그에 남깁니다.
+- Daum 로그인 정보는 브라우저처럼 여러분의 사용자 폴더에 저장됩니다. 여러분의 계정으로 실행되는 다른 프로그램도 읽을 수 있는 곳이니, 로그인하지 않고 쓰셔도 됩니다.
+- `~/.upstage/credentials`에 Upstage API 키가 있으면 SolarWorks를 켤 때 읽어서 SolarWorks에만 넘깁니다. 앱이 따로 저장하지 않습니다.
+
+## 내려받은 파일 확인하기
+
+릴리스 페이지에 적힌 SHA-256 값과 같은지, Apple의 공증을 받은 파일인지 볼 수 있습니다.
+
+```bash
+shasum -a 256 ~/Downloads/AskAll.dmg
+```
+
+```bash
+spctl -a -vv -t open --context context:primary-signature ~/Downloads/AskAll.dmg
+```
+
+`accepted`, `source=Notarized Developer ID`가 나오고, 서명한 팀이 `9S7XU72M4Z`면 맞습니다.
+
+## 고치고 싶으시면
+
+만드는 법, 프로그램마다 연결하는 방식, 시험은 [DEVELOP.md](DEVELOP.md)에 있습니다. 불편한 점이나 아이디어는 [Issues](https://github.com/hunkim/askall/issues)에 남겨 주셔요. 잘 고민해서 반영해 보겠습니다. 많이 사용해주셔요! 🙏
+
+## 라이선스
+
+[MIT](LICENSE). 앱에 든 터미널 화면은 [xterm.js](https://xtermjs.org)이고, 사용 조건은 [Resources/xterm-LICENSE.txt](Resources/xterm-LICENSE.txt)에 있습니다.

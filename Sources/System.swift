@@ -1,0 +1,91 @@
+import AppKit
+import os
+
+/// 문제가 생겼을 때 살펴볼 기록. 질문과 답은 남기지 않는다.
+///   log show --last 1h --info --predicate 'subsystem == "com.hunkim.askall"'
+enum Log {
+    static let app = Logger(subsystem: "com.hunkim.askall", category: "app")
+    static let solar = Logger(subsystem: "com.hunkim.askall", category: "solarworks")
+    static let hermes = Logger(subsystem: "com.hunkim.askall", category: "hermes")
+    static let daum = Logger(subsystem: "com.hunkim.askall", category: "daum")
+    static let freebuff = Logger(subsystem: "com.hunkim.askall", category: "freebuff")
+}
+
+/// 앱에 든 파일 (Resources 폴더)
+enum Assets {
+    static let folder: URL? = {
+        #if STRESS
+        if let d = ProcessInfo.processInfo.environment["STRESS_RESOURCES"] { return URL(fileURLWithPath: d) }
+        #endif
+        return Bundle.main.resourceURL
+    }()
+    static func text(_ name: String) -> String { folder.flatMap { try? String(contentsOf: $0.appendingPathComponent(name), encoding: .utf8) } ?? "" }
+}
+
+/// 화면 속 링크를 기본 브라우저로 연다
+@MainActor
+enum Browser {
+    #if STRESS
+    static var opened: [String] = []             // 테스트에서는 브라우저를 띄우지 않고 기록만 한다
+    #endif
+    /// 웹과 메일 주소만 연다. 다른 앱을 실행하는 주소는 열지 않는다.
+    static func open(_ u: URL) {
+        guard ["http", "https", "mailto"].contains(u.scheme?.lowercased() ?? "") else { return }
+        #if STRESS
+        opened.append(u.absoluteString)
+        #else
+        NSWorkspace.shared.open(u)
+        #endif
+    }
+}
+
+/// 터미널에서 칠 때와 같은 환경 변수. 앱을 Finder에서 열면 PATH에 기본 폴더만 들어 있어 설치한 프로그램과 도구를 찾지 못한다.
+@MainActor
+enum LoginShell {
+    private static var task: Task<[String: String], Never>?
+
+    /// 한 번 읽어 두고 쓴다. again이면 다시 읽는다(그사이 프로그램을 설치했을 때).
+    static func environment(again: Bool = false) async -> [String: String] {
+        if again || task == nil { task = Task.detached(priority: .userInitiated) { read() } }
+        return await task!.value
+    }
+
+    /// PATH에 있는 프로그램의 위치
+    static func find(_ name: String, in env: [String: String]) -> String? {
+        (env["PATH"] ?? "").components(separatedBy: ":").map { $0 + "/" + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// 로그인 셸에 물어본다. 셸 설정이 화면에 무언가를 묻지 못하게 터미널 없이 실행하고, 8초 안에 답이 없으면 기본값을 쓴다.
+    nonisolated private static func read() -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        // 환경 변수 SHELL은 앱을 켜는 쪽이 아무 프로그램으로나 바꿀 수 있어, 이 계정에 정해진 셸을 쓴다
+        let shell = getpwuid(getuid()).map { String(cString: $0.pointee.pw_shell) } ?? "/bin/zsh", p = Process(), out = Pipe(), mark = "@@askall@@"
+        p.executableURL = URL(fileURLWithPath: ["zsh", "bash"].contains((shell as NSString).lastPathComponent) ? shell : "/bin/zsh")
+        p.arguments = ["-lic", "printf '\\0\(mark)\\0'; /usr/bin/env -0; printf '\(mark)\\0'"]
+        p.standardInput = FileHandle.nullDevice; p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        var text = Data(), found: [String: String] = [:]
+        if (try? p.run()) != nil {
+            let fd = out.fileHandleForReading.fileDescriptor, end = Date().addingTimeInterval(8)
+            var b = [UInt8](repeating: 0, count: 65536)
+            while found.isEmpty, Date() < end {
+                var wait = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                if poll(&wait, 1, 250) <= 0 { continue }
+                let n = Darwin.read(fd, &b, b.count)
+                if n <= 0 { break }
+                text.append(contentsOf: b[0..<n])
+                let parts = text.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+                guard let a = parts.firstIndex(of: mark), let z = parts.lastIndex(of: mark), z > a else { continue }
+                for line in parts[(a + 1)..<z] { if let eq = line.firstIndex(of: "=") { found[String(line[..<eq])] = String(line[line.index(after: eq)...]) } }
+            }
+            if found.isEmpty, p.isRunning { kill(p.processIdentifier, SIGKILL) }        // 대화형 셸은 SIGTERM을 무시한다
+        }
+        if found.isEmpty { Log.app.error("셸 환경을 읽지 못해 기본값을 씀") }
+        for k in ["_", "SHLVL", "PWD", "OLDPWD", "TERM"] { found[k] = nil }
+        env.merge(found) { $1 }
+        // 설정에서 빠져 있어도 흔히 설치되는 곳은 찾아본다
+        let path = (found["PATH"] ?? env["PATH"] ?? "").components(separatedBy: ":")
+        let usual = [NSHomeDirectory() + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+        env["PATH"] = (path + usual.filter { !path.contains($0) }).filter { !$0.isEmpty }.joined(separator: ":")
+        return env
+    }
+}
