@@ -5,7 +5,7 @@
 # 다른 Mac에 나눠 주려면 Apple의 확인(공증)을 받아야 한다. 받지 않으면 받는 쪽 Mac이 열지 않는다.
 #   SIGN_ID="Developer ID Application: 이름 (팀)" NOTARY=프로필 ./build.sh dmg
 #   SIGN_ID  서명할 인증서. 없으면 이 Mac에서만 쓰는 서명을 한다
-#   NOTARY   xcrun notarytool store-credentials 로 저장해 둔 프로필. 있으면 dmg를 Apple에 보내 확인을 받는다
+#   NOTARY   xcrun notarytool store-credentials 로 저장해 둔 프로필. 있으면 앱과 dmg를 Apple에 보내 확인을 받는다
 set -euo pipefail
 cd "$(dirname "$0")"
 APP="build/Ask All.app"
@@ -25,13 +25,15 @@ echo "✓ $APP"
 [ "${1:-}" = dmg ] || exit 0
 
 DMG="dist/AskAll.dmg"
-STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
-ditto "$APP" "$STAGE/Ask All.app" && ln -s /Applications "$STAGE/Applications"
-mkdir -p dist
-hdiutil create -quiet -ov -volname "Ask All" -srcfolder "$STAGE" -fs HFS+ -format UDZO "$DMG"
-codesign "${SIGN[@]}" "$DMG"
-if [ -n "${NOTARY:-}" ]; then
-  xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY" --wait
-  xcrun stapler staple "$DMG"
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+notarize() { xcrun notarytool submit "$1" --keychain-profile "$NOTARY" --wait && xcrun stapler staple "$2"; }          # 보낼 파일, 확인 표시를 붙일 것
+if [ -n "${NOTARY:-}" ]; then          # 앱에도 붙여 두면 인터넷이 없는 곳에서 처음 열어도 열린다
+  ditto -c -k --keepParent "$APP" "$TMP/app.zip"
+  notarize "$TMP/app.zip" "$APP"
 fi
+mkdir -p dist "$TMP/dmg"
+ditto "$APP" "$TMP/dmg/Ask All.app" && ln -s /Applications "$TMP/dmg/Applications"
+hdiutil create -quiet -ov -volname "Ask All" -srcfolder "$TMP/dmg" -fs HFS+ -format UDZO "$DMG"
+codesign "${SIGN[@]}" "$DMG"
+[ -z "${NOTARY:-}" ] || notarize "$DMG" "$DMG"
 echo "✓ $DMG"
