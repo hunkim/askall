@@ -1,5 +1,6 @@
 // 자동 시험. 진짜 프로그램 대신 Tests/fake의 흉내 프로그램을 쓰므로 로그인도 인터넷도 필요 없다.
-// Tests/run.sh가 부분마다 한 프로세스씩 나란히 돌린다: --check unit|hermes|solar|freebuff|freebuff-view|freebuff-front|freebuff-blocked|daum|daum-login|daum-blocked|app
+// Tests/run.sh가 부분마다 한 프로세스씩 나란히 돌린다: --check unit|hermes|solar|freebuff|freebuff-view|freebuff-front|freebuff-blocked|daum|daum-login|daum-blocked|app|buddy
+// update만은 개발자 서명이 있어야 해서 Tests/update.sh가 따로 돌린다.
 import JavaScriptCore
 import SwiftUI
 import WebKit
@@ -22,6 +23,9 @@ enum Checks {
         case "daum-login": await daumLogin(window)
         case "daum-blocked": await daumBlocked(window)
         case "app": await app(window)
+        case "rest": await rest()
+        case "buddy": await buddy(); await quitting()
+        case "update": await update()
         case "hold": let m = AskModel(); m.solar.ask("오래"); m.hermes.ask("오래"); await wait(60)      // run.sh가 강제로 끈다
         default: check("알 수 없는 부분 \(part)", false)
         }
@@ -43,9 +47,10 @@ enum Checks {
     }
     /// 왼쪽 위에서 잰 자리를 누른다
     private static func click(_ w: NSWindow, _ p: CGPoint) {
-        for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            NSApplication.shared.postEvent(NSEvent.mouseEvent(with: t, location: NSPoint(x: p.x, y: w.contentView!.bounds.height - p.y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+        for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {          // 창에 직접 준다. 화면이 잠겨 있으면 앱의 이벤트 줄에 넣은 마우스는 버려진다
+            let e = NSEvent.mouseEvent(with: t, location: NSPoint(x: p.x, y: w.contentView!.bounds.height - p.y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            w.perform(#selector(NSWindow.sendEvent), with: e, afterDelay: 0)
         }
     }
     /// 왼쪽에 있는 진한 단추(한 번 허용)의 자리
@@ -99,6 +104,11 @@ enum Checks {
         for l in ["%ED%91%9C%201.csv", "sandbox:/mnt/%ED%91%9C%201.csv", w.appendingPathComponent("run.command").absoluteString, "\(p.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!)/old.txt", "/%EC%97%86%EB%8A%94/x.html"] { _ = body.open(URL(string: l)!) }
         check("답 속의 파일 링크: 만든 파일은 열고, 나머지는 Finder에서만 보인다", MadeFiles.pressed == ["열기 표 1.csv", "열기 표 1.csv", "Finder run.command", "Finder old.txt"], MadeFiles.pressed)
         check("실행 파일은 열지 않는다", ["run.command", "b.app", "c.sh", "d", "e.webloc", "f.jar"].allSatisfy { !MadeFiles.opens(URL(fileURLWithPath: "/a/" + $0)) })
+
+        for (a, b, want) in [("1.0.1", "1.0.0", true), ("1.10.0", "1.9.9", true), ("1.1", "1.0.9", true), ("2", "1.9", true), ("1.0", "", true), ("1.0", "1.0.0", false), ("1.0.0", "1.0.1", false), ("1.1.0-beta", "1.0.0", false), ("", "1.0", false)] {
+            check("새 버전인가: \(a.debugDescription) ← \(b.debugDescription)", Updater.newer(a, than: b) == want)
+        }
+        check("직접 만든 앱과 다른 회사의 앱은 저절로 바꾸지 않는다", [Bundle.main.executableURL!, URL(fileURLWithPath: "/System/Applications/Calculator.app")].allSatisfy { (try? Updater.signer(of: $0)) == nil })
 
         for (id, want) in [("nous:upstage/solar-mini-4-5:free", "Solar Mini 4.5"), ("solar-pro4", "Solar Pro 4"), ("upstage/solar-pro-4", "Solar Pro 4"), ("alpha", "Alpha"),
                            ("openai/gpt-5.5", "GPT 5.5"), ("claude-opus-5-6", "Claude Opus 5.6"), ("z-ai/glm-5", "GLM 5")] {
@@ -172,7 +182,7 @@ enum Checks {
 
         let env = await LoginShell.environment()
         check("셸의 PATH로 프로그램을 찾는다", LoginShell.find("ls", in: env) == "/bin/ls" && LoginShell.find("없는-프로그램", in: env) == nil, env["PATH"] ?? "")
-        check("셸 환경에 HOME이 있다", env["HOME"] == NSHomeDirectory())
+        check("셸 환경에 HOME이 있다", env["HOME"] == String(cString: getpwuid(getuid()).pointee.pw_dir), env["HOME"] ?? "")
         Browser.open(URL(string: "file:///etc/hosts")!); Browser.open(URL(string: "tel:119")!); Browser.open(URL(string: "shortcuts://run-shortcut?name=x")!); Browser.open(URL(string: "smb://x/y")!); Browser.open(URL(string: "HTTPS://example.com")!)
         check("웹 주소만 브라우저로 연다", Browser.opened == ["HTTPS://example.com"], Browser.opened)
     }
@@ -371,8 +381,9 @@ enum Checks {
     private static func leftover() -> [Int] { log("freebuff").compactMap { $0["start"] as? Int }.filter { !gone(pid_t($0)) } }
 
     private static func freebuff() async {
-        let f = made(); f.start()
-        check("켜진다", await until(12) { f.state == .ready }, f.state)
+        let f = made(); f.start(); f.ask("켜지기 전에 멈출 질문"); f.stop()
+        check("켜진다", await until(12) { f.state == .ready }, f.state); await wait(0.5)
+        check("켜지는 중에 중지하면 보내지 않는다", got().isEmpty && !f.busy && f.turns.map(\.question) == ["켜지기 전에 멈출 질문"] && f.turns.last?.status == "보내지 않았습니다", (got(), f.turns))
         _ = try? await f.view.evaluateJavaScript("term.textarea.dispatchEvent(new FocusEvent('focus')); term.textarea.dispatchEvent(new FocusEvent('blur')); 1"); await wait(0.2)
         f.ask("첫째 줄\n둘째 줄 `코드` $HOME \u{1b}[31m"); f.ask("앞 답 뒤에 보낼 질문")
         await sent(f, "앞 답 뒤에 보낼 질문")
@@ -384,8 +395,14 @@ enum Checks {
         check("2,000자가 넘는 질문", got().last == long, got().last?.count ?? 0)
         f.ask("오래 걸리는 질문"); await until(5) { f.state == .running }; f.ask("그다음 질문"); f.stop(); await sent(f, "그다음 질문")
         check("중지하면 멈추고 줄 선 질문으로 넘어간다", has("stop") == 1 && got().suffix(2) == ["오래 걸리는 질문", "그다음 질문"] && f.state == .ready, (f.state, got().suffix(2).map { $0.prefix(20) }))
-        f.ask("보내다가 멈출 질문"); await wait(0.1); f.stop(); await wait(1.8)
-        check("보내는 도중에 중지하면 보내지 않고 입력줄도 비운다", got().last == "그다음 질문" && f.state == .ready, (f.state, got().last?.prefix(20) ?? ""))
+        var before = "그다음 질문"
+        for i in 0..<5 {
+            await wait(1.6)          // 앞 답이 정리된 뒤라야 바로 보낸다
+            let t = Date(); f.ask("보내다가 멈출 질문"); await wait(0.1); f.stop(); if Date().timeIntervalSince(t) < 0.14 { break }
+            await wait(2); before = "사이 질문 \(i)"; f.ask(before); await sent(f, before)          // 컴퓨터가 바빠 늦게 멈췄으면 이미 보낸 뒤다. 다시 해 본다
+        }
+        await wait(1.8)
+        check("보내는 도중에 중지하면 보내지 않고 입력줄도 비운다", got().last == before && f.state == .ready, (f.state, got().last?.prefix(20) ?? "", before))
         let q = "누르자마자 멈출 오래 걸리는 질문", stops = has("stop"); f.ask(q); await until(5) { got().last == q }; f.stop(); await until(4) { has("stop") > stops && f.state == .ready }
         check("보내자마자 중지해도 멈춘다", has("stop") == stops + 1 && f.state == .ready, (f.state, log("freebuff").suffix(2)))
         flag("fb-stuck", true); f.ask("입력줄에 남을 질문"); await until(8) { f.note == "못 보냄" }; let told = f.note; flag("fb-stuck", false)
@@ -606,7 +623,7 @@ enum Checks {
 
     private static func app(_ window: NSWindow) async {
         flag("login", true)
-        let m = AskModel(); window.setContentSize(NSSize(width: 1332, height: 712)); window.contentView = NSHostingView(rootView: ContentView(model: m))
+        let m = AskModel(); window.setContentSize(NSSize(width: 1332, height: 712)); window.contentView = NSHostingView(rootView: ContentView(model: m, updater: Updater { false }))
         _ = await until(12) { m.freebuff.state == .ready }; await wait(0.5)
         func field() -> NSView? { Stress.find(window.contentView!) }
         func type(_ s: String) { if !(window.firstResponder is NSTextView), let f = field() { window.makeFirstResponder(f) }; (window.firstResponder as? NSTextView)?.insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0)) }
@@ -636,10 +653,159 @@ enum Checks {
         let asked = (try? await m.daum.web.evaluateJavaScript("[...document.querySelectorAll('.aio-chat-msg--user')].map(e => e.textContent).join()")) as? String ?? "", solar = m.solar.history.map(\.question) + [m.solar.question], hermes = m.hermes.history.map(\.question) + [m.hermes.question]
         check("칸의 입력창은 그 칸에만 보낸다", solar == ["모두에게", "이어서", "SolarWorks만"] && hermes == ["모두에게", "이어서", "Hermes만"] && asked == "모두에게,이어서,Daum AI만" && m.freebuff.turns.map(\.question) == ["모두에게", "이어서", "Freebuff만"] && m.drafts.allSatisfy(\.text.isEmpty),
               (solar, hermes, asked, m.freebuff.turns.map(\.question), m.drafts.map(\.text)))
+
+        // 새 대화 단추: 칸마다 오른쪽 위에 하나, 맨 아래 입력창 왼쪽에 모두를 비우는 것 하나
+        func empty() -> [Bool] { [m.solar.question.isEmpty && m.solar.history.isEmpty, m.hermes.question.isEmpty && m.hermes.history.isEmpty, !m.daum.asked, !m.freebuff.asked && m.freebuff.turns.isEmpty] }
+        let panes = Board(size: CGSize(width: 1332, height: 603), split: m.split).frames
+        m.drafts[2].text = "적던 글"
+        for i in [1, 2] { click(window, CGPoint(x: panes[i].maxX - 21, y: 42 + panes[i].minY + 20)); await until(2) { empty()[i] } }
+        check("칸의 새 대화 단추는 그 칸만 비운다", empty() == [false, true, true, false], empty()); await wait(0.3); type("에 이어서"); await wait(0.2)
+        check("비운 칸의 입력창으로 가고, 적던 글은 끝에 이어 쓴다", m.drafts.map(\.text) == ["", "", "적던 글에 이어서", ""], m.drafts.map(\.text)); m.drafts[2].text = ""
+        click(window, CGPoint(x: 222, y: 670)); await until(2) { !empty().contains(false) }; check("입력창 옆의 새 대화 단추는 모두 비운다", !empty().contains(false) && !m.talking, empty()); await wait(0.5)
+
         m.solar.ask("멈춤"); m.hermes.ask("멈춤"); await wait(0.8); m.stop(); check("모두 멈춘다", m.solar.phase == .idle && m.hermes.phase == .idle, (m.solar.phase, m.solar.status, m.hermes.phase, m.hermes.status))
         m.newChat(); await wait(0.5); check("모두 새 대화", m.solar.question.isEmpty && !m.daum.asked && m.solar.history.isEmpty && m.hermes.history.isEmpty && window.firstResponder is NSTextView)
         let pids = ["solar", "server", "hermes", "freebuff"].flatMap { log($0).compactMap { $0["start"] as? Int } }.map { pid_t($0) }, t = Date()
         await m.close(); await wait(0.3); let s = Date().timeIntervalSince(t)
         check("앱을 닫으면 켠 프로그램이 모두 끝난다", pids.count >= 4 && pids.allSatisfy(gone) && s < 3.5, (pids.filter { !gone($0) }, s)); print("      \(String(format: "%.1f", s))초")
+    }
+
+    /// 창을 닫고, 다시 열고, 끄는 일이 겹칠 때. freebuff는 언제나 세션을 반납하고 꺼지고, 묻던 것은 사라지지 않는다. 진짜처럼 반납하는 데 시간이 걸리게 한다.
+    private static func rest() async {
+        flag("login", true); flag("fb-slow", true)
+        let m = AskModel(), f = m.freebuff; f.view.setFrameSize(NSSize(width: 340, height: 640)); m.wake()
+        func polite(_ n: Int) -> Bool { has("start") - leftover().count == n && has("bye") == n && has("killed") == 0 }          // 끝난 것이 n개이고 모두 스스로 끝났다
+        func told() -> Any { (f.state, log("freebuff").suffix(5)) }
+        f.ask("기억 하얀곰"); await Checks.rest(f, 1); check("먼저 묻고 답을 받는다", f.turns.last?.answer == "답: 기억 하얀곰", told())
+
+        m.rest(); await wait(0.5); m.wake()
+        check("닫자마자 다시 열어도 반납하고 꺼졌다가 다시 켜진다", await until(12) { has("start") == 2 && f.state == .ready } && polite(1), told())
+        f.ask("기억?"); await Checks.rest(f, 2); check("대화도 이어진다", f.turns.last?.answer == "하얀곰", told())
+
+        m.rest(); await wait(0.5); m.newChat(); f.ask("둥둥이에게 물음"); await wait(0.05); m.wake(); await Checks.rest(f, 1)
+        check("쉬러 가는 사이 새로 물어도 새 대화로 답한다", shows(f) == ["둥둥이에게 물음 → 답: 둥둥이에게 물음"] && polite(2), (shows(f), told()))
+
+        _ = try? await f.view.evaluateJavaScript("post('in', '/model'); 1"); await wait(0.3); _ = try? await f.view.evaluateJavaScript("post('in', '\\r'); 1"); await until(4) { f.state == .other }
+        f.newChat(); f.ask("막힌 화면 뒤의 질문"); await until(20) { f.turns.last?.elapsed != nil }
+        check("새 대화를 열다 막히면 다시 켜고, 그사이 한 질문도 보낸다", shows(f) == ["막힌 화면 뒤의 질문 → 답: 막힌 화면 뒤의 질문"] && polite(3), (shows(f), told()))
+
+        m.hermes.ask("안녕"); await until(8) { m.hermes.phase == .done }; let pid = m.hermes.helper?.pid ?? 0; flag("deaf", true)
+        m.rest(); await wait(0.2); let t = Date(); await m.close(); let s = Date().timeIntervalSince(t)
+        check("쉬러 가는 사이 끝내도 반납할 때까지 기다린다", polite(4) && leftover().isEmpty && s < 4, (s, told())); check("스스로 끝나지 않는 프로그램도 남기지 않는다", pid > 0 && gone(pid), pid)
+    }
+
+    // MARK: 둥둥이
+
+    private static func buddy() async {
+        flag("login", true)
+        let screen = NSRect(x: -9000, y: -9000, width: 1200, height: 800); Buddy.screens = { [screen] }
+        let m = AskModel(), w = stage(NSHostingView(rootView: ContentView(model: m, updater: Updater { false })), 1332, 712); var opened = 0, b = Buddy(m) { opened += 1 }; b.start()
+        await until(12) { m.freebuff.state == .ready }
+        func field() -> NSTextView? { if !(b.pill.firstResponder is NSTextView), let f = Stress.find(b.pill.contentView!) { b.pill.makeFirstResponder(f) }; return b.pill.firstResponder as? NSTextView }
+        func type(_ s: String) { field()?.insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        check("처음에는 오른쪽 아래에 나와 있다", b.body.isVisible && !b.pill.isVisible && screen.contains(b.body.frame) && b.body.frame.midX > screen.midX && b.body.frame.midY < screen.midY, b.body.frame)
+
+        // 입력창
+        b.face.entered(); await wait(0.03); b.face.left(); await wait(0.3); check("지나가기만 하면 입력창이 나오지 않는다", !b.pill.isVisible)
+        b.face.entered(); check("올리고 있으면 나온다", await until(1) { b.pill.isVisible } && b.face.happy, b.pill.isVisible)
+        b.face.left(); check("떠나면 들어간다", await until(1) { !b.pill.isVisible } && !b.face.happy)
+        var typing = true; Buddy.typing = { typing }; b.face.entered(); await wait(0.4); let early = b.pill.isVisible; typing = false
+        check("다른 곳에 글을 치는 동안에는 기다렸다가 나온다", await until(1) { b.pill.isVisible } && !early, early); b.face.left(); await until(1) { !b.pill.isVisible }
+        check("글을 치다 잠깐 멈춰도 마우스를 움직이기 전에는 나오지 않는다", Buddy.typing(key: 0.3, mouse: 0.1) && Buddy.typing(key: 5, mouse: 60) && !Buddy.typing(key: 1, mouse: 0.1) && !Buddy.typing(key: 600, mouse: 0.02))
+        b.unfold(); type("적던 글"); await wait(0.1); b.face.left(); await wait(0.4); check("적던 글이 있으면 떠나도 그대로 있다", b.pill.isVisible && b.draft.text == "적던 글", (b.pill.isVisible, b.draft.text))
+        b.fold(); await wait(0.1); b.unfold(); await wait(0.1); type("에 이어서"); await wait(0.1); check("다시 나와도 적던 글이 남아 있고 끝에 이어 쓴다", b.draft.text == "적던 글에 이어서", b.draft.text)
+        _ = field(); Stress.press("\u{1b}", 53, in: b.pill); check("Esc를 누르면 지우고 들어간다", await until(1) { !b.pill.isVisible } && b.draft.text.isEmpty, (b.pill.isVisible, b.draft.text))
+        b.unfold(); await wait(0.1); let one = b.pill.frame.height; type("첫 줄"); _ = field(); Stress.pressReturn(.option, in: b.pill); await wait(0.2); type("둘째 줄"); await wait(0.3)
+        check("여러 줄을 적으면 위로 늘어난다", b.pill.frame.height > one + 15 && b.draft.text == "첫 줄\n둘째 줄", (one, b.pill.frame.height, b.draft.text)); b.fold(clear: true)
+
+        // 묻기. 이 시험에서는 창이 닫혀 있다
+        for q in ["기억 하얀곰", "새 질문"] {
+            b.seen(); b.unfold(); await wait(0.1); type(q); await wait(0.1); _ = field(); Stress.pressReturn(in: b.pill); await until(1) { !b.pill.isVisible }
+            await until(20) { !m.running && m.solar.phase == .done && m.hermes.phase == .done && m.freebuff.turns.last?.question == q && m.freebuff.turns.last?.answer.isEmpty == false }
+        }
+        check("Enter를 누르면 창을 열고 모두에 묻는다", opened == 2 && m.solar.answer == "답: 새 질문" && m.hermes.answer == "답: 새 질문" && b.draft.text.isEmpty, (opened, m.solar.answer, m.hermes.answer))
+        check("창이 닫혀 있었으면 새 대화로 묻는다", m.solar.history.isEmpty && m.hermes.history.isEmpty && m.freebuff.turns.count == 1, (m.solar.history.count, m.freebuff.turns.map(\.question)))
+        check("보지 않는 사이 답이 끝나면 알린다", await until(1) { b.face.mark == .done }, b.face.mark)
+        b.unfold(); check("보지 않은 답이 있으면 이어서 묻는다", !m.asksFresh && m.hint == "모두에 이어서 물어보기", m.hint); b.fold()
+        m.wake(); b.unfold(); check("창이 열려 있으면 이어서 묻는다", !m.asksFresh); b.fold(); b.seen(); check("창을 닫으면 본 것으로 친다", b.face.mark == .none)
+        m.hermes.ask("승인"); await until(8) { b.face.mark == .needed }; check("승인을 기다리면 알린다", b.face.mark == .needed && b.face.busy == [false, true, false, false], (b.face.mark, b.face.busy, m.hermes.permissions.count))
+        m.hermes.permissions.forEach { m.hermes.reply($0, option: nil) }; await until(8) { !m.running && !m.waiting }
+
+        // 창을 닫아 두면 켠 프로그램을 끄고, 다시 물으면 이어진다
+        m.solar.ask("기억 파란기린"); m.freebuff.ask("기억 파란기린"); m.rest(); await until(3) { m.running }; let awake = m.awake != nil
+        check("쉴 때도 받던 답은 마저 받는다", await until(12) { m.solar.answer == "답: 기억 파란기린" && m.freebuff.turns.last?.answer == "답: 기억 파란기린" }, (m.solar.answer, m.freebuff.turns.last as Any))
+        check("그동안에는 시스템이 앱을 느리게 하지 않게 해 둔다", await until(3) { m.awake == nil } && awake, (awake, m.busy))
+        func alive() -> [Int] { ["solar", "server", "hermes", "freebuff"].flatMap { log($0).compactMap { $0["start"] as? Int } }.filter { !gone(pid_t($0)) } }
+        check("다 받으면 켠 프로그램을 끈다", await until(8) { alive().isEmpty }, alive())
+        m.wake(); check("창을 열면 freebuff를 다시 켠다", await until(12) { m.freebuff.state == .ready }, m.freebuff.state)
+        m.solar.ask("기억?"); m.freebuff.ask("기억?"); await until(15) { m.solar.phase == .done && m.freebuff.turns.last?.question == "기억?" && !m.freebuff.busy }
+        check("쉬었다가 물어도 이어진다", m.solar.answer == "파란기린" && m.freebuff.turns.last?.answer == "파란기린", (m.solar.answer, m.freebuff.turns.last as Any))
+        let resting = Task { await m.freebuff.rest() }; await wait(0.05); m.freebuff.ask("끄는 중에"); _ = await resting.value
+        check("끄는 중에 물어도 다시 켜서 답한다", await until(20) { m.freebuff.turns.last?.answer == "답: 끄는 중에" }, (m.freebuff.state, m.freebuff.turns.last as Any))
+
+        // 자리
+        for (what, at, left) in [("오른쪽 끝", NSPoint(x: screen.maxX - 66, y: screen.minY), true), ("왼쪽 끝", NSPoint(x: screen.minX, y: screen.midY), false), ("왼쪽 위", NSPoint(x: screen.minX, y: screen.maxY - 66), false), ("오른쪽 위", NSPoint(x: screen.maxX - 66, y: screen.maxY - 66), true)] {
+            let r = NSRect(origin: at, size: b.body.frame.size), p = Buddy.spot(r, 170, in: screen).insetBy(dx: Buddy.margin, dy: Buddy.margin)
+            check("입력창이 화면 안에 놓인다: \(what)", screen.contains(p) && !p.intersects(r.insetBy(dx: 6, dy: 0)) && (p.midX < r.midX) == left, (r, p))
+        }
+        b.body.setFrameOrigin(NSPoint(x: screen.minX + 300, y: screen.minY + 300)); b.face.moved(); b.body.orderOut(nil); b = Buddy(m) {}; b.start()
+        check("옮긴 자리를 기억한다", b.body.frame.origin == NSPoint(x: screen.minX + 300, y: screen.minY + 300), b.body.frame)
+        b.body.setFrameOrigin(NSPoint(x: 5000, y: 5000)); b.face.moved(); b.body.orderOut(nil); b = Buddy(m) {}; b.start(); check("그 자리가 화면 밖이면 처음 자리로 온다", screen.contains(b.body.frame), b.body.frame)
+
+        // 숨기
+        b.hide(until: Date().addingTimeInterval(3600)); check("스누즈하면 숨지만 앱은 남는다", !b.body.isVisible && b.stays); b = Buddy(m) {}; b.start(); check("앱을 다시 켜도 스누즈가 이어진다", !b.body.isVisible && b.away != nil && b.stays)
+        b.hide(until: Date().addingTimeInterval(0.3)); check("때가 되면 돌아온다", await until(2) { b.body.isVisible } && b.away == nil)
+        b.hide(until: .distantFuture); check("숨기면 다시 부를 때까지 나오지 않는다", !b.body.isVisible && !b.stays); b = Buddy(m) {}; b.start(); check("앱을 다시 켜도 숨어 있다", !b.body.isVisible && !b.stays); b.unfold(); check("숨어 있으면 입력창도 나오지 않는다", !b.pill.isVisible)
+        b.hide(until: nil); check("부르면 나온다", b.body.isVisible && b.stays); await m.close(); w.orderOut(nil)
+    }
+
+    /// 앱을 끄는 순서. 다 닫은 뒤에 또 끄라고 해도 바로 끝나야 한다
+    private static func quitting() async {
+        let d = AppDelegate(), app = NSApplication.shared; var quits = 0; Quit.now = { quits += 1 }
+        d.model.wake(); d.closed(); check("둥둥이가 있으면 창을 닫아도 앱이 남아 쉰다", quits == 0 && !d.model.shown, (quits, d.model.shown))
+        d.buddy.hide(until: .distantFuture); check("둥둥이를 숨기는 것만으로는 앱이 끝나지 않는다", quits == 0 && !d.applicationShouldTerminateAfterLastWindowClosed(app), quits)
+        d.model.wake(); d.closed(); check("둥둥이를 숨겼으면 창을 닫을 때 앱도 끝난다", quits == 1, quits)
+        d.model.solar.ask("오래"); await until(8) { log("solar").last?["start"] != nil && d.model.solar.helper != nil }; let pid = d.model.solar.helper!.pid
+        check("켠 프로그램을 닫을 때까지 기다린다", d.applicationShouldTerminate(app) == .terminateLater && d.applicationShouldTerminate(app) == .terminateLater)
+        d.closed(); check("끄는 중에 숨긴 창 때문에 다시 끄려 하지 않는다", quits == 1, quits)
+        check("다 닫은 뒤에는 바로 끝낸다", await until(6) { d.applicationShouldTerminate(app) == .terminateNow } && gone(pid), gone(pid))
+    }
+
+    // MARK: 업데이트
+
+    /// 앱이 스스로 새 버전으로 바꾼다. 폴더마다 다른 설치 파일이 있고(Tests/update.sh), 제대로 된 것은 good뿐이다.
+    private static func update() async {
+        let env = ProcessInfo.processInfo.environment, app = Bundle.main.bundleURL, feed = URL(string: env["UPDATE_FEED"]!)!
+        func made(_ name: String) -> Updater { Updater(app: app, feed: feed.appendingPathComponent(name + ".json")) { false } }
+        let temp = try! FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: app, create: true).deletingLastPathComponent()          // 받은 것을 푸는 곳
+        func rooms() -> Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: temp.path)) ?? []) }; let before = rooms()
+        for (name, what, why) in [("broken", "서명한 뒤에 고친 앱", "서명이"), ("adhoc", "서명한 사람을 알 수 없는 앱", "서명이"), ("bare", "서명하지 않은 설치 파일", "서명이"), ("other", "같은 개발자의 다른 앱", "서명이"),
+                                  ("older", "이름만 새 버전인 예전 앱", "새롭지 않습니다"), ("future", "이 macOS에서 쓸 수 없는 앱", "macOS 99.0부터"), ("missing", "없는 설치 파일", "내려받지 못했습니다"), ("nowhere", "없는 안내", "확인하지 못했습니다")] {
+            let u = made(name); await u.check(); check("받지 않는다: \(what)", u.state == .none && u.staged == nil && u.problem.contains(why), (u.state, u.problem))
+        }
+        unsetenv("STRESS_UNNOTARIZED"); let n = made("good"); await n.check(); check("받지 않는다: 공증받지 않은 앱", n.state == .none && n.problem.contains("Apple이 확인하지"), (n.state, n.problem)); setenv("STRESS_UNNOTARIZED", "1", 1)
+        let same = made("same"); await same.check(); check("같은 버전이면 받지 않는다", same.state == .none && same.problem.isEmpty, (same.state, same.problem))
+
+        let spoiled = made("good"); await spoiled.check(); try? "x".write(to: spoiled.staged!.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
+        await spoiled.finish(); check("받아 둔 사이에 고쳐졌으면 바꾸지 않는다", Updater.version(of: app) == "0.9.1", Updater.version(of: app))
+        let off = made("good"); await off.check(); let kept = off.staged!; off.automatic = false; await off.finish()
+        check("자동 업데이트를 끄면 받아 둔 것도 버린다", off.state == .none && Updater.version(of: app) == "0.9.1" && !FileManager.default.fileExists(atPath: kept.path), off.state)
+
+        off.automatic = true; let late1 = Task { await off.check() }; await until(8) { off.opening }; off.automatic = false; await late1.value
+        check("받는 사이에 자동 업데이트를 꺼도 버린다", off.state == .none && off.staged == nil && off.problem.isEmpty && rooms() == before, (off.state, off.problem, rooms().subtracting(before))); off.automatic = true
+
+        let bad = made("older"); await bad.check(); await bad.check(); let quiet = bad.problem.isEmpty; await bad.check(byHand: true)
+        check("쓸 수 없던 버전은 저절로 다시 받지 않고, 사용자가 확인하면 다시 본다", quiet && bad.problem.contains("새롭지 않습니다"), (quiet, bad.problem))
+        let quick = made("older"), opened = Task { await quick.check() }; await until(8) { quick.opening }; let was = quick.opening; await quick.finish()
+        check("설치 파일을 여는 중에 끄면 닫을 때까지 기다린다", was && !quick.opening && Updater.version(of: app) == "0.9.1", (was, quick.opening)); await opened.value
+        let lost = made("good"); await lost.check(); let first = lost.staged!; await lost.check(); let held = lost.staged == first; try? FileManager.default.removeItem(at: first); await lost.check()
+        check("받아 둔 것이 사라졌으면 다시 받는다", held && lost.state == .ready("0.9.2") && lost.staged != first && lost.staged.map { Updater.version(of: $0) } == "0.9.2", (held, lost.state, lost.problem)); lost.automatic = false; lost.automatic = true
+
+        let u = made("good"); await u.check(); check("새 버전을 받아 둔다", u.state == .ready("0.9.2"), (u.state, u.problem)); guard let new = u.staged else { return }
+        check("아직 바꾸지는 않는다", Updater.version(of: app) == "0.9.1"); await u.finish()
+        check("끌 때 바꾼다", Updater.version(of: app) == "0.9.2" && (try? Updater.signer(of: app)) != nil, Updater.version(of: app)); check("받은 파일을 남기지 않는다", !FileManager.default.fileExists(atPath: new.deletingLastPathComponent().path))
+        let late = made("good"); await late.check(); check("바꾼 뒤에는 새로 받을 것이 없다", late.state == .none && late.problem.isEmpty, (late.state, late.problem))
+        try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: app.deletingLastPathComponent().path); let fixed = made("newer"); await fixed.check()
+        check("바꿀 수 없는 자리에 있으면 새 버전이 나왔다고만 알린다", fixed.state == .manual("0.9.9") && fixed.staged == nil, fixed.state); try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: app.deletingLastPathComponent().path)
     }
 }

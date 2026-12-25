@@ -12,7 +12,7 @@ final class Daum: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate
     var busy: Bool { working && !Self.asksPerson.contains { Self.notes[$0] == note } }      // 로그인이나 확인을 기다리는 동안은 쉬는 것과 같다
     let web: WKWebView
     #if STRESS
-    static let site = ProcessInfo.processInfo.environment["STRESS_DAUM"] ?? "https://ai.daum.net/moai"
+    static let site = ProcessInfo.processInfo.environment["STRESS_DAUM"] ?? "http://127.0.0.1:9/moai"          // 시험이 실수로 진짜 Daum에 묻지 않게, 정해 주지 않으면 아무 데도 닿지 않는다
     #else
     static let site = "https://ai.daum.net/moai"
     #endif

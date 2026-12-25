@@ -15,6 +15,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     @Published private(set) var talk = FreebuffChat.Talk()          // 저장된 대화에서 읽은 질문과 답
     @Published private(set) var sent: Sent?                         // 보냈지만 아직 대화에 적히지 않은 질문
     @Published private(set) var queue: [String] = []
+    @Published private var unsent: String?                          // 보내기 전에 중지한 질문. 다음 질문이 나갈 때까지 보여 준다
     @Published private(set) var ads: [Ad] = []
     @Published private(set) var shown = false                       // 터미널이 앞에 나와 있다
     @Published private(set) var agreed = known                      // freebuff는 묻지 않고 명령을 실행한다. 처음 한 번은 그것을 알리고 사용자가 켠다
@@ -22,6 +23,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
 
     struct Sent: Equatable { let question: String; var status = thinking, failed = false }
     nonisolated private static let thinking = "생각하는 중…"
+    private static let notSent = "보내지 않았습니다"
 
     let view: WKWebView
     private var pty: PTY?, size = (cols: 80, rows: 40)
@@ -30,6 +32,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     private var clearing = false             // 새 대화로 비우는 중. 끝난 뒤에 다음 질문을 보낸다
     private var missed = false               // 지난번에 freebuff를 찾지 못했다
     private var talked = false               // 이 대화에서 묻고 답한 것이 있다. 꺼지면 이어받아 켠다
+    private var closing: Task<Void, Never>?  // 앱이 끄는 중이다. 그사이 온 질문은 다시 켜서 보낸다
     private var stuck = false                // 보내지 못한 질문이 입력줄에 남아 있다
     private var halted = false               // 이번 질문을 멈추는 Esc를 이미 보냈다
     private var screen = "", launched = Date()
@@ -93,32 +96,37 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     /// 가져오지 않는다. 입력줄에 되돌아온 질문은 지워서 다음 질문을 막지 않게 한다.
     func giveUp() {
         guard state == .taken else { return }
-        queue = []; sent?.status = "보내지 않았습니다"; pty?.write("\u{1b}")
+        queue = []; sent?.status = Self.notSent; pty?.write("\u{1b}")
         Task { try? await Task.sleep(for: .milliseconds(500)); if state == .other { pty?.write(Self.interrupt) } }
     }
 
     /// 지금 답을 멈춘다. 줄 선 질문이 있으면 그 질문으로 넘어간다.
     func stop() {
         run += 1
-        if state == .running { halt() } else { giveUp() }
+        if state == .running { halt() }
+        else if sent == nil, early, !queue.isEmpty { unsent = queue.removeFirst() }          // 켜지거나 앞 답이 정리되기를 기다리던 질문이다
+        else { giveUp() }
         refreshNote()
     }
     private func halt() { halted = true; pty?.write("\u{1b}") }
 
     func newChat() {
         let had = talked || sending
-        run += 1; queue = []; asked = false; talked = false
+        run += 1; queue = []; unsent = nil; asked = false; talked = false
         chats += 1; reader?.cancel(); reader = nil; talk = .init(); sent = nil; extra = [:]; opened = false; unsettled = false
         refreshNote(); front()
         guard had, !clearing, pty != nil else { return }
         clearing = true
         Task {
-            if state == .running { halt() } else { giveUp() }
-            for _ in 0..<50 where state != .ready || sending { try? await Task.sleep(for: .milliseconds(100)) }
-            if state == .ready {
-                pty?.write("/new"); try? await Task.sleep(for: .milliseconds(400))
-                pty?.write("\r"); try? await Task.sleep(for: .milliseconds(800))
-            } else if pty != nil { talked = false; await close(); start() }        // 입력줄이 막혀 있으면 새로 켠다
+            if let closing { await closing.value }          // 쉬러 가던 중이다. 다시 켜면 새 대화다
+            else {
+                if state == .running { halt() } else { giveUp() }
+                for _ in 0..<50 where state != .ready || sending { try? await Task.sleep(for: .milliseconds(100)) }
+                if state == .ready {
+                    pty?.write("/new"); try? await Task.sleep(for: .milliseconds(400))
+                    pty?.write("\r"); try? await Task.sleep(for: .milliseconds(800))
+                } else if pty != nil { talked = false; await shut(); start() }        // 입력줄이 막혀 있으면 새로 켠다
+            }
             clearing = false; pump()
         }
     }
@@ -126,7 +134,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     /// 입력을 받을 수 있는 화면이면 맨 앞 질문을 붙여 넣고 Enter를 누른다. 붙여넣기로 넣어야 줄바꿈이 전송으로 바뀌지 않는다.
     private func pump() {
         refreshNote()
-        guard state == .ready, !sending, !clearing, !queue.isEmpty, !unsettled || Date().timeIntervalSince(finished) > 1.5 else { return }
+        guard state == .ready, !sending, !clearing, closing == nil, !queue.isEmpty, !unsettled || Date().timeIntervalSince(finished) > 1.5 else { return }
         sending = true
         let asked = queue.removeFirst(), q = Self.asQuestion(asked), id = run, p = pty
         sent = Sent(question: asked); began = Date(); halted = false
@@ -186,6 +194,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
         for i in t.indices { if let e = extra[t[i].id] { t[i].elapsed = e.elapsed; t[i].files = e.files } }
         if let sent { t.append(.init(id: "sent", question: sent.question, status: state == .taken && busy ? "" : sent.status, failed: sent.failed)) }
         else if early, let q = queue.first { t.append(.init(id: "sent", question: q, status: Self.thinking)) }
+        else if let unsent { t.append(.init(id: "sent", question: unsent, status: Self.notSent)) }
         else if busy, let i = t.indices.last { t[i].status = t[i].tools.contains { $0.status == "in_progress" } ? "도구 사용 중…" : Self.thinking }
         return t
     }
@@ -314,7 +323,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
         if now == .ready || now == .running { stuck = false }
         if now == .ready || now == .running, let m = ModelChoice.freebuff(), m != model { model = m }
         if now == .running, !clearing {
-            asked = true; talked = true
+            asked = true; talked = true; unsent = nil
             if sent?.failed == false { sent?.status = Self.thinking }
             if !sending { if sent == nil { began = Date() }; follow() }          // 터미널에서 직접 물었거나, 기다리던 질문이 이제 나갔다
         }
@@ -372,8 +381,16 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     }
 
     private func ended() {
-        pty = nil; queue = []; sending = false; stuck = false; run += 1; ads = []; screen = ""; unsettled = false
+        pty = nil; sending = false; stuck = false; run += 1; ads = []; screen = ""; unsettled = false
+        if closing == nil { queue = [] }
         cutOff(Self.gone); change(.off)
+        if !queue.isEmpty { start() }
+    }
+
+    /// 하는 일이 없으면 끈다. 대화는 저장되어 있어 다시 켜면 이어진다. 아직 일하는 중이거나 로그인을 기다리면 false.
+    func rest() async -> Bool {
+        guard !busy, queue.isEmpty, !sending, !clearing, !unsettled, ![.starting, .login].contains(state) else { return false }
+        await shut(); return true
     }
 
     private static let gone = "freebuff가 꺼졌습니다"
@@ -386,13 +403,25 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     /// 화면을 그리던 프로세스가 죽으면 터미널 내용도 사라진다. 다시 켜서 대화를 이어받는다.
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
         Log.freebuff.error("터미널 화면이 꺼져 다시 켬")
-        Task { await close(); start() }
+        Task { await shut(); start() }
+    }
+
+    /// 앱을 끝낼 때. 줄 선 질문은 버리고, 그사이 다시 켜졌으면 그것도 끈다.
+    func close() async {
+        queue = []; await shut()
+        if pty != nil { await shut() }
+    }
+
+    /// 끌 때까지 기다린다. 끄는 일은 따로 돌려서, 기다리던 쪽이 그만두어도 끝까지 한다. 이미 끄는 중이면 그것을 함께 기다린다.
+    private func shut() async {
+        run += 1
+        guard let p = pty else { if state == .starting { change(.off) }; return }
+        let t = closing ?? Task { await end(p); closing = nil; pump() }
+        closing = t; await t.value
     }
 
     /// 사람이 끄듯 Ctrl-C로 끝낸다. 그래야 freebuff가 쓰던 세션을 반납해 남은 시간이 줄지 않는다. 안 끝나면 강제로 끝낸다.
-    func close() async {
-        queue = []; run += 1
-        guard let p = pty else { if state == .starting { change(.off) }; return }
+    private func end(_ p: PTY) async {
         func gone(_ seconds: Double) async -> Bool {
             for _ in 0..<Int(seconds * 20) where p.alive { try? await Task.sleep(for: .milliseconds(50)) }
             return !p.alive

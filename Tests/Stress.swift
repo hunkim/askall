@@ -2,7 +2,7 @@
 //   stress <questions.json> <out.jsonl> <묶음번호> <묶음수> [id,id,...]   질문을 차례로 보내고 결과를 JSONL로 남긴다
 //   stress --talk solar|hermes    이어서 묻기 (기억, 중간에 끼어들기, 연결이 끊긴 뒤, 새 대화)
 //   stress --quit solar|hermes    긴 명령을 실행하는 중에 앱을 닫기
-//   stress --daum                 진짜 ai.daum.net에 짧은 질문 다섯 개
+//   STRESS_DAUM=https://ai.daum.net/moai stress --daum      진짜 ai.daum.net에 짧은 질문 다섯 개. 이 주소를 정해 줄 때만 진짜 Daum에 닿는다
 //   stress --freebuff             진짜 freebuff에 질문 세 개. 앱에 보이는 대화를 적는다 (다른 곳에서 쓰는 중이면 가져오지 않는다)
 //   stress --signin               SolarWorks 로그인 코드가 나오는지만 보고 취소한다
 import SwiftUI
@@ -31,7 +31,7 @@ struct Stress {
             let a = CommandLine.arguments
             if a[1] == "--check" { exit(await Checks.run(a[2], window)) }
             let model = AskModel()
-            window.contentView = NSHostingView(rootView: ContentView(model: model))
+            window.contentView = NSHostingView(rootView: ContentView(model: model, updater: Updater { false }))
             switch a[1] {
             case "--signin":
                 model.solar.signIn(); try? await Task.sleep(for: .seconds(9)); print("코드:", model.solar.signInCode == nil ? "없음" : "나옴", "|", model.solar.status)
@@ -47,10 +47,12 @@ struct Stress {
         app.run()
     }
 
-    static func pressReturn(_ keys: NSEvent.ModifierFlags = []) {
+    static func pressReturn(_ keys: NSEvent.ModifierFlags = [], in w: NSWindow? = nil) { press("\r", 36, keys, in: w) }
+    static func press(_ s: String, _ code: UInt16, _ keys: NSEvent.ModifierFlags = [], in w: NSWindow? = nil) {
         for t in [NSEvent.EventType.keyDown, .keyUp] {
-            NSApplication.shared.postEvent(NSEvent.keyEvent(with: t, location: .zero, modifierFlags: keys, timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!, atStart: false)
+            let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: keys, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: (w ?? window).windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!
+            if let w { w.sendEvent(e) } else { NSApplication.shared.postEvent(e, atStart: false) }          // 초점이 없는 창에는 직접 준다
         }
     }
     /// 안내 글로 입력창을 찾는다. 그냥 부르면 모두에게 묻는 맨 아래 입력창이다.

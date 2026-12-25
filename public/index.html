@@ -6,10 +6,11 @@
 <title>Ask All: 질문은 한 번, 답은 네 개</title>
 <meta name="description" content="SolarWorks, Hermes, Daum AI, Freebuff에 한꺼번에 묻고 답을 나란히 보는 Mac 앱입니다. 무료 오픈소스입니다.">
 <meta property="og:type" content="website">
+<meta property="og:url" content="https://askall-tau.vercel.app/">
 <meta property="og:locale" content="ko_KR">
 <meta property="og:title" content="Ask All: 질문은 한 번, 답은 네 개!">
 <meta property="og:description" content="SolarWorks, Hermes, Daum AI, Freebuff에 한꺼번에 묻고 답을 나란히 보는 Mac 앱입니다.">
-<meta property="og:image" content="https://raw.githubusercontent.com/hunkim/askall/main/public/og.png">
+<meta property="og:image" content="https://askall-tau.vercel.app/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
@@ -147,6 +148,7 @@ kbd { font: 600 15px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif
   .shot img { width: 940px; max-width: none; }
   .ask .crop { overflow-x: auto; }
   .ask .crop img { width: 640px; max-width: none; }
+  .ask .float img { width: 100%; height: 230px; object-fit: cover; object-position: right; }          /* 둥둥이가 보이는 오른쪽만 */
   thead { display: none; }
   table, tbody, tr, tbody th, td { display: block; width: auto; }
   tr { padding: 18px 20px; }
@@ -230,10 +232,19 @@ kbd { font: 600 15px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif
 <main>
   <section class="ask">
     <h2>한 번에 모두에게,<br>또는 한 곳에만</h2>
-    <p>맨 아래 입력창에 쓰면 네 곳이 동시에 답합니다. 마음에 드는 답이 있으면 그 칸의 입력창에서 거기에만 더 물어보셔요. 대화는 칸마다 그대로 이어집니다.</p>
+    <p>맨 아래 입력창에 쓰면 네 곳이 동시에 답합니다. 마음에 드는 답이 있으면 그 칸의 입력창에서 거기에만 더 물어보셔요. 대화는 칸마다 그대로 이어집니다. 다른 이야기를 하고 싶으면 새 대화를 누르셔요. 한 칸만 새로 시작할 수도 있습니다.</p>
     <div class="crop"><picture>
       <source media="(prefers-color-scheme: dark)" srcset="ask-dark.webp">
-      <img src="ask-light.webp" width="1700" height="280" loading="lazy" alt="Hermes 칸의 입력창에 ‘표를 캘린더에 넣을 파일로도 만들어 줘’라고 썼습니다. 그 아래에는 모두에 이어서 묻는 입력창이 있습니다.">
+      <img src="ask-light.webp" width="1860" height="290" loading="lazy" alt="Hermes 칸의 입력창에 ‘표를 캘린더에 넣을 파일로도 만들어 줘’라고 썼습니다. 그 아래에는 새 대화 단추와, 모두에 이어서 묻는 입력창이 있습니다.">
+    </picture></div>
+  </section>
+
+  <section class="ask">
+    <h2>다른 일을 하다가도<br>둥둥이에게</h2>
+    <p>둥둥이는 화면 위를 떠다니는 작은 친구입니다. 마우스를 올리면 입력창이 나오고, 물어보시면 창이 열리면서 네 곳이 한꺼번에 답합니다. 끌어서 옮기셔도 되고, 방해될 때는 X를 눌러 잠시 재우거나 숨기시면 됩니다.</p>
+    <div class="crop float"><picture>
+      <source media="(prefers-color-scheme: dark)" srcset="buddy-dark.webp">
+      <img src="buddy-light.webp" width="1700" height="540" loading="lazy" alt="문서를 보는 화면 위에 네 가지 색 다리를 가진 둥둥이가 떠 있고, 그 옆의 입력창에 ‘내일 부산 날씨 어때?’라고 썼습니다.">
     </picture></div>
   </section>
 
@@ -259,7 +270,7 @@ kbd { font: 600 15px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif
   <section>
     <h2>시작은 이렇게 하시면 됩니다</h2>
     <ol class="steps">
-      <li><h3>(1) 앱 설치하기</h3><p>AskAll.dmg를 내려받아 열고, Ask All을 응용 프로그램 폴더로 끌어 놓습니다.</p></li>
+      <li><h3>(1) 앱 설치하기</h3><p>AskAll.dmg를 내려받아 열고, Ask All을 응용 프로그램 폴더로 끌어 놓습니다. 그다음부터는 새 버전을 알아서 받아 둡니다.</p></li>
       <li><h3>(2) 프로그램 준비하기</h3><p>쓰고 싶은 것만 있으면 됩니다. 없는 칸에는 설치 안내가 나오고, 나머지는 그대로 답합니다.</p></li>
       <li><h3>(3) 물어보기</h3><p>로그인이 필요한 칸에는 로그인 단추가 나옵니다. 이제 질문을 쓰고 Enter!</p></li>
     </ol>
@@ -278,6 +289,7 @@ kbd { font: 600 15px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif
       <div><dt><kbd>⌘ N</kbd></dt><dd>모두 새 대화</dd></div>
       <div><dt><kbd>⌘ .</kbd></dt><dd>모두 중지</dd></div>
       <div><dt><kbd>⌘ L</kbd></dt><dd>맨 아래 입력창으로</dd></div>
+      <div><dt><kbd>⌘ ⇧ D</kbd></dt><dd>둥둥이 부르기, 숨기기</dd></div>
     </dl>
   </section>
 
@@ -289,7 +301,7 @@ kbd { font: 600 15px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif
       <p>그래서 처음에는 꺼져 있고, 직접 켜야 움직입니다. 걱정되시면 켜지 마셔요. 나머지 세 곳만으로도 잘됩니다.</p>
     </div>
     <div class="know">
-      <div><h3>질문은 각 서비스로 바로 갑니다</h3><p>Ask All에는 서버가 없고, 아무것도 모으지 않습니다. 보낸 질문은 각 서비스의 약관과 개인정보 처리방침을 따릅니다.</p></div>
+      <div><h3>질문은 각 서비스로 바로 갑니다</h3><p>Ask All에는 서버가 없고, 아무것도 모으지 않습니다. GitHub에 새 버전이 나왔는지만 물어봅니다. 보낸 질문은 각 서비스의 약관과 개인정보 처리방침을 따릅니다.</p></div>
       <div><h3>권한은 함께 씁니다</h3><p>폴더나 캘린더 같은 macOS 권한을 허용하면 SolarWorks, Hermes, Freebuff가 모두 쓸 수 있습니다. 필요할 때만 허용해 주셔요.</p></div>
       <div><h3>공식 앱이 아닙니다</h3><p>각 서비스와 따로 만든 앱입니다. 서비스 화면이 바뀌면 잠시 안 될 수도 있습니다. 알려 주시면 고쳐 보겠습니다.</p></div>
     </div>

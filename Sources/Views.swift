@@ -3,22 +3,18 @@ import WebKit
 
 struct ContentView: View {
     @ObservedObject var model: AskModel
-    @ObservedObject var solar: AgentEngine
-    @ObservedObject var hermes: AgentEngine
-    @ObservedObject var daum: Daum
-    @ObservedObject var freebuff: Freebuff
-    @State private var split: [Int: [CGFloat]] = [4: [0.25, 0.25, 0.25, 0.25], 2: [0.5, 0.5]]      // 한 줄에 놓인 칸 수마다
+    @ObservedObject var updater: Updater
     @State private var dragStart: [CGFloat]?
-    @State private var activity: NSObjectProtocol?
-    init(model: AskModel) { self.model = model; solar = model.solar; hermes = model.hermes; daum = model.daum; freebuff = model.freebuff }
-
-    private var running: Bool { solar.phase == .running || hermes.phase == .running || daum.busy || freebuff.state == .running }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                if talking { newChat }
+                switch updater.state {
+                case .none: EmptyView()
+                case .ready(let v): CapsuleButton("다시 시작해 업데이트", "arrow.triangle.2.circlepath", "새 버전 \(v)을 받아 두었습니다. 그냥 두면 앱을 끌 때 바뀝니다.") { Task { await updater.act() } }
+                case .manual(let v): CapsuleButton("새 버전 받기", "arrow.down.circle", "새 버전 \(v)이 나왔습니다. 내려받기 페이지를 엽니다.") { Task { await updater.act() } }
+                }
             }.padding(.trailing, Board.edge).frame(height: 42)
             GeometryReader { g in board(g.size) }
             composer.padding(.horizontal, Board.edge).padding(.bottom, 18)
@@ -27,42 +23,33 @@ struct ContentView: View {
         .ignoresSafeArea(edges: .top)
         .frame(minWidth: 860, minHeight: 680)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            for e in [solar, hermes] { e.readModel(); if e.missing { Task { await e.check() } } }
-        }
-        // 창이 가려져 있어도 답하는 동안에는 시스템이 앱을 느리게 하지 않게 한다
-        .onChange(of: running) { _, on in
-            if let activity { ProcessInfo.processInfo.endActivity(activity) }
-            activity = on ? ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "답변 받는 중") : nil
+            for e in [model.solar, model.hermes] { e.readModel(); if e.missing { Task { await e.check() } } }
         }
     }
 
     // MARK: 질문
 
-    private var talking: Bool { !solar.question.isEmpty || !hermes.question.isEmpty || daum.asked || freebuff.asked }
-
+    /// 모두에게 묻는 입력창. 대화가 있으면 왼쪽에 새 대화 단추가 나온다. 단추가 드나들어도 입력창이 움직이지 않게 양쪽에 자리를 비워 둔다.
     private var composer: some View {
-        AskField(hint: talking ? "모두에 이어서 물어보기" : "한번에 물어 보세요", text: $model.draft, running: running, focusCount: model.focusCount, send: model.send, stop: model.stop)
-            .frame(maxWidth: 780).frame(maxWidth: .infinity)
-    }
-
-    private var newChat: some View {
-        Button(action: model.newChat) {
-            Label("새 대화", systemImage: "square.and.pencil").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Color.ink)
-                .padding(.horizontal, 11).frame(height: 28).background(Color.card.opacity(0.8), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.hairline)).contentShape(Capsule())
-        }.buttonStyle(.plain).help("모두 새 대화 (⌘N)")
+        HStack(alignment: .bottom, spacing: 10) {
+            Color.clear.frame(width: 104, height: 37).overlay(alignment: .trailing) {
+                if model.talking { CapsuleButton("새 대화", "square.and.pencil", "모두 새 대화 (⌘N)", large: true, action: model.newChat) }
+            }.padding(.bottom, 6)
+            AskField(hint: model.hint, text: $model.draft, running: model.running, focusCount: model.focusCount, send: model.send, stop: model.stop).frame(maxWidth: 780)
+            Color.clear.frame(width: 104, height: 1)
+        }.frame(maxWidth: .infinity)
     }
 
     // MARK: 네 칸
 
     /// 웹 화면과 터미널이 다시 만들어지지 않게 자리만 옮긴다
     private func board(_ size: CGSize) -> some View {
-        let b = Board(size: size, split: split)
+        let b = Board(size: size, split: model.split)
         return ZStack(alignment: .topLeading) {
-            place(AnswerPane(service: .solar, engine: solar, draft: model.drafts[0]), b.frames[0])
-            place(AnswerPane(service: .hermes, engine: hermes, draft: model.drafts[1]), b.frames[1])
-            place(DaumPane(engine: daum, draft: model.drafts[2]), b.frames[2])
-            place(FreebuffPane(engine: freebuff, draft: model.drafts[3]), b.frames[3])
+            place(AnswerPane(service: .solar, engine: model.solar, draft: model.drafts[0]), b.frames[0])
+            place(AnswerPane(service: .hermes, engine: model.hermes, draft: model.drafts[1]), b.frames[1])
+            place(DaumPane(engine: model.daum, draft: model.drafts[2]), b.frames[2])
+            place(FreebuffPane(engine: model.freebuff, draft: model.drafts[3]), b.frames[3])
             ForEach(0..<(b.columns - 1), id: \.self) { i in
                 place(handle(i, b), CGRect(x: b.frames[i].maxX, y: 4, width: Board.gap, height: max(0, size.height - 20)))
             }
@@ -77,7 +64,7 @@ struct ContentView: View {
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { g in
                     let s = dragStart ?? b.widths; dragStart = s
-                    split[b.columns] = b.moved(i, by: g.translation.width, from: s)
+                    model.split[b.columns] = b.moved(i, by: g.translation.width, from: s)
                 }
                 .onEnded { _ in dragStart = nil })
             .accessibilityHidden(true)
@@ -163,6 +150,20 @@ struct PaneTitle: Layout {
     }
 }
 
+/// 입력창에 커서를 둔다. macOS는 이때 적던 글을 모두 선택하고, 그대로 이어서 치면 글이 지워진다. 그래서 글의 끝에 놓는다.
+@MainActor private func typeHere(_ focused: FocusState<Bool>.Binding) {
+    let had = focused.wrappedValue; focused.wrappedValue = true
+    guard !had else { return }
+    Task {
+        for _ in 0..<10 {
+            try? await Task.sleep(for: .milliseconds(15))
+            for case let t as NSTextView in NSApplication.shared.windows.map(\.firstResponder) where t.isFieldEditor && t.selectedRange().length > 0 && t.selectedRange().length == t.string.utf16.count {
+                return t.setSelectedRange(NSRange(location: t.string.utf16.count, length: 0))
+            }
+        }
+    }
+}
+
 /// 맨 아래의 입력창. 네 곳 모두에 보낸다.
 struct AskField: View {
     let hint: String
@@ -197,10 +198,10 @@ struct AskField: View {
         .background(Color.card, in: RoundedRectangle(cornerRadius: 25))
         .overlay(RoundedRectangle(cornerRadius: 25).strokeBorder(Color.hairline))
         .shadow(color: .black.opacity(0.10), radius: 14, y: 5)
-        .contentShape(RoundedRectangle(cornerRadius: 25)).onTapGesture { focused = true }
-        .onAppear { focused = true; if keys == nil { keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: Self.shiftReturn) } }
+        .contentShape(RoundedRectangle(cornerRadius: 25)).onTapGesture { typeHere($focused) }
+        .onAppear { typeHere($focused); if keys == nil { keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: Self.shiftReturn) } }
         .onDisappear { if let k = keys { NSEvent.removeMonitor(k); keys = nil } }
-        .onChange(of: focusCount) { focused = true }
+        .onChange(of: focusCount) { typeHere($focused) }
     }
 }
 
@@ -241,10 +242,29 @@ struct PaneField: View {
         }
         .padding(.leading, 13).padding(.trailing, 5)
         .background(Color.inset, in: RoundedRectangle(cornerRadius: 16))
-        .contentShape(RoundedRectangle(cornerRadius: 16)).onTapGesture { focused = true }
-        .onChange(of: draft.focusCount) { focused = true }
+        .contentShape(RoundedRectangle(cornerRadius: 16)).onTapGesture { typeHere($focused) }
+        .onChange(of: draft.focusCount) { typeHere($focused) }
         .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 12)
     }
+}
+
+/// 글이 있는 둥근 단추
+struct CapsuleButton: View {
+    let title: String, symbol: String, help: String, large: Bool, action: () -> Void
+    init(_ title: String, _ symbol: String, _ help: String, large: Bool = false, action: @escaping () -> Void) { self.title = title; self.symbol = symbol; self.help = help; self.large = large; self.action = action }
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).font(.system(size: large ? 13.5 : 12.5, weight: .medium)).foregroundStyle(Color.ink).lineLimit(1).fixedSize()
+                .padding(.horizontal, large ? 14 : 11).frame(height: large ? 37 : 28).background(Color.card.opacity(large ? 1 : 0.8), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.hairline)).shadow(color: .black.opacity(large ? 0.07 : 0), radius: 8, y: 3).contentShape(Capsule())
+        }.buttonStyle(.plain).help(help)
+    }
+}
+
+/// 이 칸만 새 대화로 시작하는 단추. 칸마다 같은 자리(오른쪽 끝)에 둔다.
+struct NewChatButton: View {
+    let service: Service, draft: Draft, action: () -> Void
+    var body: some View { IconButton("square.and.pencil", "\(service.name)만 새 대화") { action(); draft.focus() } }
 }
 
 struct IconButton: View {
@@ -297,9 +317,10 @@ struct DaumPane: View {
     @ObservedObject var engine: Daum
     let draft: Draft
     var body: some View {
-        PaneCard(service: .daum, note: engine.note, buttons: 2) {
+        PaneCard(service: .daum, note: engine.note, buttons: engine.asked ? 3 : 2) {
             IconButton("line.3.horizontal", "Daum 메뉴: 지난 대화, 설정, 로그인", action: engine.menu)
             IconButton("safari", "브라우저에서 열기") { if let u = engine.web.url { Browser.open(u) } }
+            if engine.asked { NewChatButton(service: .daum, draft: draft, action: engine.newChat) }
         } content: {
             VStack(spacing: 0) {
                 if !engine.place.isEmpty {          // 로그인 화면을 흉내 낸 곳에 암호를 넣지 않도록, 길면 앞을 줄이고 주인을 알 수 있는 끝을 남긴다
@@ -321,8 +342,9 @@ struct FreebuffPane: View {
     private var off: Bool { engine.state == .off || engine.state == .missing }
     private var terminal: Bool { engine.shown && !off }          // 터미널이 앞에 있으면 거기에 바로 친다
     var body: some View {
-        PaneCard(service: .freebuff, note: engine.note, model: engine.model, buttons: off ? 0 : 1) {
+        PaneCard(service: .freebuff, note: engine.note, model: engine.model, buttons: (off ? 0 : 1) + (engine.asked ? 1 : 0)) {
             if !off { IconButton(engine.shown ? "text.bubble" : "terminal", engine.shown ? "대화로 돌아가기" : "freebuff 화면 보기", action: engine.toggle) }
+            if engine.asked { NewChatButton(service: .freebuff, draft: draft, action: engine.newChat) }
         } content: {
             VStack(spacing: 0) {
                 WebPane(web: engine.view).accessibilityHidden(!terminal)
@@ -438,7 +460,9 @@ struct AnswerPane: View {
     let draft: Draft
 
     var body: some View {
-        PaneCard(service: service, model: engine.model) { } content: {
+        PaneCard(service: service, model: engine.model, buttons: engine.question.isEmpty ? 0 : 1) {
+            if !engine.question.isEmpty { NewChatButton(service: service, draft: draft, action: engine.newChat) }
+        } content: {
             if engine.missing {
                 Notice(service: service, text: "\(engine.name)가 \(service == .solar ? "응용 프로그램 폴더에 없습니다" : "설치되어 있지 않습니다").\n설치한 뒤 다시 확인해 주세요.", button: "다시 확인", guide: true) { Task { await engine.check() } }
             } else {

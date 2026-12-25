@@ -11,6 +11,28 @@ enum Log {
     static let freebuff = Logger(subsystem: "com.hunkim.askall", category: "freebuff")
 }
 
+/// 앱을 끝낸다. 실행 고리에서 부른다. Task나 메인 큐 안에서 바로 부르면 끝날 때까지 메인 큐가 멈춰서, 끄는 일을 기다리다 영영 끝나지 않는다.
+@MainActor
+enum Quit { static var now: () -> Void = { RunLoop.main.perform { MainActor.assumeIsolated { NSApplication.shared.terminate(nil) } } } }
+
+/// 앱이 기억하는 설정
+enum Settings {
+    #if STRESS
+    /// 시험하는 동안에는 메모리에만 둔다. 사용자의 설정 폴더에 남거나 나란히 도는 다른 시험과 섞이지 않는다.
+    final class Memory: UserDefaults {
+        private var kept: [String: Any] = [:]
+        override func object(forKey k: String) -> Any? { kept[k] }
+        override func set(_ v: Any?, forKey k: String) { kept[k] = v }
+        override func set(_ v: Bool, forKey k: String) { kept[k] = v }
+        override func bool(forKey k: String) -> Bool { kept[k] as? Bool ?? false }
+        override func string(forKey k: String) -> String? { kept[k] as? String }
+    }
+    static let store: UserDefaults = Memory()
+    #else
+    static let store = UserDefaults.standard
+    #endif
+}
+
 /// 앱에 든 파일 (Resources 폴더)
 enum Assets {
     static let folder: URL? = {

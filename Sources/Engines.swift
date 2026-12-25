@@ -37,11 +37,12 @@ final class AgentEngine: ObservableObject {
     @Published var signingIn = false
     @Published var signInCode: String?
     @Published var signInURL: URL?
-    @Published private(set) var signedIn = UserDefaults.standard.bool(forKey: "solarSignedIn")      // 지난번에 확인한 것
+    @Published private(set) var signedIn = Settings.store.bool(forKey: "solarSignedIn")      // 지난번에 확인한 것
     @Published private(set) var needsLogin = false      // 로그인해야 답할 수 있다. 로그인하면 못 보낸 질문을 보낸다
     @Published private(set) var missing = false         // 프로그램이 설치되어 있지 않다
     @Published private(set) var hasKey = true           // SolarWorks: 로그인하지 않아도 쓸 수 있는 Upstage 키가 있다
 
+    private var leaving: Task<Void, Never>?          // 끄기 시작한 프로그램이 다 끝날 때까지
     private(set) var helper: Helper?
     private var ready: Task<Helper, Error>?
     private var launched = 0            // 몇 번째로 켠 프로그램인가
@@ -367,16 +368,20 @@ final class AgentEngine: ObservableObject {
         queued = []; stop()
         // Hermes가 실행하던 명령을 멈출 때까지 기다린다. 바로 닫으면 명령만 남아 계속 돈다
         for _ in 0..<25 where prompting > 0 && helper?.alive == true { try? await Task.sleep(for: .milliseconds(100)) }
-        closeSession()
-        let h = helper
-        reset()
-        await h?.close().value
+        closeSession(); reset()
+        await leaving?.value
+    }
+
+    /// 하는 일이 없으면 프로그램을 끈다. 대화는 저장되어 있어 다시 물으면 이어진다. 아직 일하는 중이면 false.
+    func rest() -> Bool {
+        guard phase != .running, queued.isEmpty, !settling, !signingIn, jobs.isEmpty, prompting == 0 else { return false }
+        reset(); return true
     }
 
     /// 프로그램과의 연결을 끊는다. 다음 질문 때 새로 켠다.
     private func reset() {
         ready?.cancel(); ready = nil
-        helper?.close(); helper = nil
+        if let helper { leaving = helper.close() }; helper = nil
         server?.cleanup(); server = nil
     }
 
@@ -407,7 +412,7 @@ final class AgentEngine: ObservableObject {
 
     private func setSignedIn(_ yes: Bool) {
         guard signedIn != yes else { return }
-        signedIn = yes; UserDefaults.standard.set(yes, forKey: "solarSignedIn")
+        signedIn = yes; Settings.store.set(yes, forKey: "solarSignedIn")
     }
 
     /// 로그인 주소와 확인 코드는 stderr로 나온다 ("Verification code: ABCD-EFGH")

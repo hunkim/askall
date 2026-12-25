@@ -35,3 +35,4 @@ class Rpc:
             m = json.loads(line)
             if 'method' in m: handle(m['method'], m.get('id'), m.get('params') or {})
             elif m.get('id') in self.waiting: e = self.waiting.pop(m['id']); e[1] = m.get('result'); e[0].set()
+        if flag('deaf'): time.sleep(60)          # 입력이 닫혀도 끝나지 않는다

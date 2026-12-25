@@ -20,7 +20,9 @@ Xcode 명령어 도구만 있으면 된다. 내려받는 부품은 없다.
 | `Engines.swift`, `SolarServer.swift`, `Helper.swift`, `Models.swift` | SolarWorks와 Hermes 연결 |
 | `Daum.swift`, `Resources/daum.js` | Daum AI 페이지 |
 | `Freebuff.swift`, `FreebuffChat.swift`, `PTY.swift`, `Resources/terminal.html` | freebuff 터미널과 저장된 대화 읽기 |
-| `Files.swift`, `System.swift` | 답변에 나온 파일 열기, 셸 환경과 로그 |
+| `Buddy.swift`, `BuddyFace.swift` | 화면 위를 떠다니는 둥둥이와 그 옆의 입력창 |
+| `Updater.swift` | 새 버전을 받아 확인하고, 앱을 끌 때 바꾸기 |
+| `Files.swift`, `System.swift` | 답변에 나온 파일 열기, 셸 환경과 설정과 로그 |
 
 네 칸은 글꼴, 색, 말풍선, 제목, 목록, 표가 같다. 창이 넓으면 네 칸이 나란히, 좁으면 두 칸씩 두 줄로 놓이고, 칸 사이를 끌면 너비가 바뀐다.
 
@@ -42,6 +44,12 @@ Xcode 명령어 도구만 있으면 된다. 내려받는 부품은 없다.
 - 세션은 한 곳에서만 쓸 수 있다. 다른 창이나 앱에서 쓰고 있으면 가져올지 칸에서 묻고, 저절로 가져오지 않는다.
 - 화면 문구(`Enter a coding task`, `Add to the current task`)로 상태를 알아보므로 freebuff가 문구를 바꾸면 고쳐야 한다. 대화를 저장하는 모양이 바뀌면 답 대신 freebuff 화면이 나온다.
 
+## 창을 닫았을 때
+
+둥둥이가 있으면(잠시 재웠을 때도) 창을 닫아도 앱이 남는다. 받던 답은 마저 받고, 하는 일이 없어지면 켜 둔 프로그램을 끈다(`AskModel.rest`). freebuff는 켜 두기만 해도 세션 시간이 줄고, Hermes는 메모리를 많이 쓰기 때문이다. 대화는 프로그램마다 저장되어 있어서 창을 다시 열고 물으면 이어진다(`wake`). freebuff를 끄는 일은 따로 돌려서, 그사이 창을 다시 열거나 앱을 끝내도 세션을 반납할 때까지 기다린다(`Freebuff.shut`).
+
+둥둥이를 숨겼으면 창을 닫을 때 앱도 끝난다. 창은 두고 둥둥이만 숨길 때는 끝나지 않는다. macOS는 둘을 구별해 주지 않으므로 `AppDelegate.closed`에서 정한다.
+
 ## 고칠 때 지킬 것
 
 답변과 웹 페이지는 남이 쓴 글이다. 그 글이 사람 대신 무언가를 하게 두지 않는다.
@@ -52,13 +60,17 @@ Xcode 명령어 도구만 있으면 된다. 내려받는 부품은 없다.
 - **파일은 종류를 보고 연다.** 실행될 수 있는 파일은 Finder에서 보여 주기만 하고, 파일에 따로 적힌 여는 앱은 따르지 않는다.
 - **링크는 실제 주소를 감추지 못한다.** 글자와 주소가 다르면 주소를 함께 보이고, Daum 페이지가 스스로 누른 링크는 열지 않는다. Daum이 아닌 사이트가 칸에 뜨면 주소를 보인다.
 - **광고, 로그인, 확인 절차는 대신 누르지 않는다.**
+- **새 버전은 앱이 직접 확인하고 설치한다.** GitHub이 알려 준 버전과 주소는 찾는 데만 쓴다. 설치하는 것은 지금 앱과 같은 팀이 Developer ID로 서명했고, 식별자가 같고, Apple의 공증을 받았고, 더 새로운 것뿐이다. 받아 둔 사이에 바뀌었을 수 있으므로 바꾸기 직전에 한 번 더 본다.
 
 앱이 받은 macOS 권한은 앱이 켠 프로그램도 함께 쓴다. `AskAll.entitlements`에는 세 프로그램이 실제로 쓰는 두 가지(다른 앱 다루기, 캘린더와 미리 알림)만 둔다.
 
+`NSApplication.terminate`와 `NSAlert.runModal`은 `Task`나 메인 큐 안에서 바로 부르지 않는다. 그 일이 끝날 때까지 메인 큐가 멈춰서, 끄는 중이면 앱이 영영 끝나지 않는다. `RunLoop.main.perform`으로 부른다. 앱을 끝낼 때는 `Quit.now`를 쓴다.
+
 ## 시험
 
-    ./Tests/run.sh                  # 전부, 1분쯤
+    ./Tests/run.sh                  # 전부, 1분 남짓
     ./Tests/run.sh hermes daum      # 일부만
+    SIGN_ID="Developer ID Application: 이름 (팀)" ./Tests/update.sh      # 자동 업데이트: 고쳤거나 서명한 사람이 다른 설치 파일을 거절하는지
 
 진짜 프로그램 대신 흉내 프로그램(`Tests/fake`)을 쓰므로 로그인도 인터넷도 필요 없고, 앱과 진짜 프로그램은 건드리지 않는다.
 
@@ -89,10 +101,16 @@ Xcode 명령어 도구만 있으면 된다. 내려받는 부품은 없다.
 
 **앱** — Apple 개발자 인증서로 서명하고 공증을 받아야 다른 Mac에서 열린다. 공증 로그인은 한 번만 저장해 둔다(`xcrun notarytool store-credentials 프로필`).
 
+    # Info.plist의 CFBundleShortVersionString과 CFBundleVersion을 올리고 커밋한 뒤에
     SIGN_ID="Developer ID Application: 이름 (팀)" NOTARY=프로필 ./build.sh dmg
     shasum -a 256 dist/AskAll.dmg
-    gh release create v1.0.0 dist/AskAll.dmg
+    gh release create v1.2.3 dist/AskAll.dmg
 
-파일 이름은 늘 `AskAll.dmg`로 둔다. 홈페이지와 README가 `releases/latest/download/AskAll.dmg`로 가장 새 버전을 가리킨다. 버전은 `Info.plist`에서 올린다.
+이미 설치된 앱도 이 릴리스를 보고 스스로 바뀐다. 그래서 지킬 것이 있다.
+
+- 태그는 `v`에 `Info.plist`의 버전을 붙인 것과 같아야 한다. 숫자와 점만 쓴다.
+- 파일 이름은 늘 `AskAll.dmg`로 둔다. 홈페이지와 README도 `releases/latest/download/AskAll.dmg`로 가장 새 버전을 가리킨다.
+- 같은 팀의 인증서로 서명하고 공증을 받는다. 팀이나 식별자가 바뀌면 설치된 앱이 받아들이지 않아서 모두 직접 내려받아야 한다.
+- 초안(draft)과 시험판(pre-release)은 설치된 앱에 보이지 않는다. 먼저 받아 보고 싶을 때 쓴다.
 
 **홈페이지** — `public/index.html` 한 장이다. Vercel에서 이 저장소를 가져오면 `vercel.json`대로 `public` 폴더가 그대로 올라간다. 만드는 과정은 없다.
