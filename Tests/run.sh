@@ -1,9 +1,9 @@
 #!/bin/bash
 # 자동 시험을 모두 돌린다. 로그인도 인터넷도 필요 없고, 앱(build/)과 진짜 프로그램은 건드리지 않는다.
-#   ./Tests/run.sh [부분 ...]       부분: unit hermes solar freebuff freebuff-view freebuff-front freebuff-blocked daum daum-login daum-blocked install app rest buddy
+#   ./Tests/run.sh [부분 ...]       부분: unit hermes solar freebuff freebuff-view freebuff-front freebuff-blocked freebuff-released daum daum-login daum-blocked install app rest buddy
 set -uo pipefail
 cd "$(dirname "$0")/.."
-PARTS=("$@"); [ ${#PARTS[@]} -gt 0 ] || PARTS=(unit hermes solar freebuff freebuff-view freebuff-front freebuff-blocked daum daum-login daum-blocked install app rest buddy)
+PARTS=("$@"); [ ${#PARTS[@]} -gt 0 ] || PARTS=(unit hermes solar freebuff freebuff-view freebuff-front freebuff-blocked freebuff-released daum daum-login daum-blocked install app rest buddy)
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/askall-test.XXXX"); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$OUT"' EXIT
 swiftc -O -D STRESS -swift-version 5 -parse-as-library -target arm64-apple-macos14.0 -o "$OUT/stress" Sources/*.swift Tests/*.swift || exit 1
 F="$PWD/Tests/fake"

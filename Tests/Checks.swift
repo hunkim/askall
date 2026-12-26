@@ -1,5 +1,5 @@
 // 자동 시험. 진짜 프로그램 대신 Tests/fake의 흉내 프로그램을 쓰므로 로그인도 인터넷도 필요 없다.
-// Tests/run.sh가 부분마다 한 프로세스씩 나란히 돌린다: --check unit|hermes|solar|freebuff|freebuff-view|freebuff-front|freebuff-blocked|daum|daum-login|daum-blocked|install|app|rest|buddy
+// Tests/run.sh가 부분마다 한 프로세스씩 나란히 돌린다: --check unit|hermes|solar|freebuff|freebuff-view|freebuff-front|freebuff-blocked|freebuff-released|daum|daum-login|daum-blocked|install|app|rest|buddy
 // update만은 개발자 서명이 있어야 해서 Tests/update.sh가 따로 돌린다.
 import JavaScriptCore
 import SwiftUI
@@ -19,6 +19,7 @@ enum Checks {
         case "freebuff-view": await freebuffView()
         case "freebuff-front": await freebuffFront()
         case "freebuff-blocked": await freebuffBlocked()
+        case "freebuff-released": await freebuffReleased()
         case "daum": await daum(window); await daumNew(window)
         case "daum-login": await daumLogin(window)
         case "daum-blocked": await daumBlocked(window)
@@ -116,6 +117,10 @@ enum Checks {
         for (a, b, want) in [("1.0.1", "1.0.0", true), ("1.10.0", "1.9.9", true), ("1.1", "1.0.9", true), ("2", "1.9", true), ("1.0", "", true), ("1.0", "1.0.0", false), ("1.0.0", "1.0.1", false), ("1.1.0-beta", "1.0.0", false), ("", "1.0", false)] {
             check("새 버전인가: \(a.debugDescription) ← \(b.debugDescription)", Updater.newer(a, than: b) == want)
         }
+        let card = "┌──────────┐\n│ This session was released. Choose a model to start    │\n│ a new session.   │\n│ Enter: retry  Esc: back to draft │\n└──────────┘\n Solar Pro 4 · ~/Library/Application Support/AskAll/\n work/Freebuff · /model to change · Chat: New chat\n ← for history · ? for help\n\n"
+        check("세션이 반납됐다는 화면을 알아본다", ["Thissessionwasreleased", "Enter:retry", "Esc:backtodraft"].allSatisfy { Freebuff.card(card, $0) } && Freebuff.state(of: card) == .other && !Freebuff.card(card + String(repeating: "답\n", count: 12), "Enter:retry"))
+        let post = "새로 나왔습니다\r\n\r\n- **하나**\r\n", tail = "\n\n`AskAll.dmg`의 SHA-256:\n\n```\n0a1b\n```\n고맙습니다"
+        check("배포 글에서 달라진 점만 보인다", [post + tail, post + "\n<!-- 앱에는 여기까지 -->\n설치 방법" + tail, post].allSatisfy { Updater.digest($0) == "새로 나왔습니다\n\n- **하나**" } && Updater.digest("").isEmpty && Updater.digest(String(repeating: "가", count: 99_999)).count == 6000)
         check("직접 만든 앱과 다른 회사의 앱은 저절로 바꾸지 않는다", [Bundle.main.executableURL!, URL(fileURLWithPath: "/System/Applications/Calculator.app")].allSatisfy { (try? Updater.signer(of: $0)) == nil })
 
         for (id, want) in [("nous:upstage/solar-mini-4-5:free", "Solar Mini 4.5"), ("solar-pro4", "Solar Pro 4"), ("upstage/solar-pro-4", "Solar Pro 4"), ("alpha", "Alpha"),
@@ -545,6 +550,28 @@ enum Checks {
         check("켠 프로그램이 하나도 남지 않는다", leftover().isEmpty, leftover())
     }
 
+    /// 세션이 반납된 뒤에 물었을 때
+    private static func freebuffReleased() async {
+        func retries() -> [Bool] { log("freebuff").compactMap { $0["retry"] as? Bool } }
+        flag("fb-released", true); let f = made(); f.start(); await until(12) { f.state == .ready }
+        var out = false; let eye = f.$shown.sink { if $0 { out = true } }; f.ask("반납된 뒤의 질문"); await until(20) { f.turns.last?.answer == "답: 반납된 뒤의 질문" && !f.busy }; eye.cancel()
+        check("반납된 세션은 새로 열어 질문을 보낸다", got() == ["반납된 뒤의 질문"] && shows(f) == ["반납된 뒤의 질문 → 답: 반납된 뒤의 질문"], (got(), shows(f)))
+        check("한 번만 누르고, 여는 동안 터미널을 꺼내지 않는다", retries() == [true] && !out, (retries(), out)); await f.close()
+
+        flag("fb-refused", true); let g = made(); g.start(); await until(12) { g.state == .ready }; g.ask("열리지 않는 질문"); await until(8) { g.shown }; await wait(1)
+        check("그래도 열리지 않으면 되풀이하지 않고 freebuff 화면을 보인다", g.shown && retries() == [true, true] && g.state == .other, (g.shown, retries(), g.state))
+        flag("fb-refused", false); g.newChat(); g.ask("새 대화의 질문"); await until(25) { g.turns.last?.answer == "답: 새 대화의 질문" && !g.busy }
+        check("거기서 새 대화로 물으면 그 질문만 보낸다", got().last == "새 대화의 질문" && !got().contains("열리지 않는 질문") && shows(g) == ["새 대화의 질문 → 답: 새 대화의 질문"], (got(), shows(g))); await g.close()
+
+        let h = made(); h.start(); await until(12) { h.state == .ready }; h.ask("그만둘 질문"); await until(8) { retries().count >= 4 }; await wait(0.8); h.stop(); await until(5) { h.state == .ready }
+        check("여는 동안 중지하면 보내지 않는다", h.state == .ready && !got().contains("그만둘 질문") && retries().last == false, (h.state, got(), retries())); await h.close(); flag("fb-released", false)
+
+        flag("fb-taken", true); let t = made(); t.start(); await until(12) { t.state == .ready }; t.ask("앞 질문"); await until(8) { t.state == .taken }; flag("fb-taken", false); await wait(1.6)
+        t.newChat(); t.ask("뒤 질문"); await until(6) { log("freebuff").contains { $0["take_over"] as? Bool == false } }; await wait(1)
+        check("다른 곳에서 쓰는 중에 새 대화로 물어도 가져오지 않고, 새 질문을 버리지 않는다", !log("freebuff").contains { $0["take_over"] as? Bool == true } && t.turns.last?.question == "뒤 질문", (log("freebuff").suffix(4), t.turns.map(\.question))); await t.close()
+        check("켠 프로그램이 하나도 남지 않는다", leftover().isEmpty, leftover())
+    }
+
     // MARK: Daum
 
     private static var web: WKWebView!, seen = ""
@@ -793,10 +820,13 @@ enum Checks {
             await until(20) { !m.running && m.solar.phase == .done && m.hermes.phase == .done && m.freebuff.turns.last?.question == q && m.freebuff.turns.last?.answer.isEmpty == false }
         }
         check("Enter를 누르면 창을 열고 모두에 묻는다", opened == 2 && m.solar.answer == "답: 새 질문" && m.hermes.answer == "답: 새 질문" && b.draft.text.isEmpty, (opened, m.solar.answer, m.hermes.answer))
-        check("창이 닫혀 있었으면 새 대화로 묻는다", m.solar.history.isEmpty && m.hermes.history.isEmpty && m.freebuff.turns.count == 1, (m.solar.history.count, m.freebuff.turns.map(\.question)))
+        check("새 대화로 묻는다", m.solar.history.isEmpty && m.hermes.history.isEmpty && m.freebuff.turns.count == 1, (m.solar.history.count, m.freebuff.turns.map(\.question)))
         check("보지 않는 사이 답이 끝나면 알린다", await until(1) { b.face.mark == .done }, b.face.mark)
-        b.unfold(); check("보지 않은 답이 있으면 이어서 묻는다", !m.asksFresh && m.hint == "모두에 이어서 물어보기", m.hint); b.fold()
-        m.wake(); b.unfold(); check("창이 열려 있으면 이어서 묻는다", !m.asksFresh); b.fold(); b.seen(); check("창을 닫으면 본 것으로 친다", b.face.mark == .none)
+        m.wake(); m.ask("오래"); await until(8) { m.solar.phase == .running && m.hermes.phase == .running }; b.unfold(); await wait(0.1); type("창을 보다가"); await wait(0.1); _ = field(); Stress.pressReturn(in: b.pill)
+        await until(25) { !m.running && m.solar.phase == .done && m.hermes.phase == .done && m.freebuff.turns.last?.question == "창을 보다가" && m.freebuff.turns.last?.answer.isEmpty == false }
+        let page = (try? await m.daum.web.evaluateJavaScript("[...document.querySelectorAll('.aio-chat-msg--user')].map(e => e.textContent).join()")) as? String ?? ""
+        check("창이 열려 있고 답하는 중이어도 새 대화로 묻는다", m.solar.answer == "답: 창을 보다가" && m.hermes.answer == "답: 창을 보다가" && m.solar.history.isEmpty && m.hermes.history.isEmpty && shows(m.freebuff) == ["창을 보다가 → 답: 창을 보다가"] && page == "창을 보다가", (m.solar.answer, m.hermes.answer, m.solar.history.count, m.hermes.history.count, shows(m.freebuff), page))
+        m.rest(); b.seen(); check("창을 닫으면 본 것으로 친다", b.face.mark == .none)
         m.hermes.ask("승인"); await until(8) { b.face.mark == .needed }; check("승인을 기다리면 알린다", b.face.mark == .needed && b.face.busy == [false, true, false, false], (b.face.mark, b.face.busy, m.hermes.permissions.count))
         m.hermes.permissions.forEach { m.hermes.reply($0, option: nil) }; await until(8) { !m.running && !m.waiting }
 
@@ -820,6 +850,10 @@ enum Checks {
         b.body.setFrameOrigin(NSPoint(x: screen.minX + 300, y: screen.minY + 300)); b.face.moved(); b.body.orderOut(nil); b = Buddy(m) {}; b.start()
         check("옮긴 자리를 기억한다", b.body.frame.origin == NSPoint(x: screen.minX + 300, y: screen.minY + 300), b.body.frame)
         b.body.setFrameOrigin(NSPoint(x: 5000, y: 5000)); b.face.moved(); b.body.orderOut(nil); b = Buddy(m) {}; b.start(); check("그 자리가 화면 밖이면 처음 자리로 온다", screen.contains(b.body.frame), b.body.frame)
+
+        // 메뉴
+        let plain = b.menu().items.count; var shown = 0; b.news = { ("1.2.3", { shown += 1 }) }; let fresh = b.menu(); fresh.performActionForItem(at: 0); await wait(0.1)
+        check("받아 둔 새 버전이 있으면 둥둥이 메뉴의 맨 위에 나오고, 고르면 업데이트 화면을 연다", fresh.items.count == plain + 2 && fresh.items[0].title == "새 버전 1.2.3 업데이트…" && shown == 1, (fresh.items.map(\.title), shown))
 
         // 숨기
         b.hide(until: Date().addingTimeInterval(3600)); check("스누즈하면 숨지만 앱은 남는다", !b.body.isVisible && b.stays); b = Buddy(m) {}; b.start(); check("앱을 다시 켜도 스누즈가 이어진다", !b.body.isVisible && b.away != nil && b.stays)
@@ -874,9 +908,34 @@ enum Checks {
         let lost = made("good"); await lost.check(); let first = lost.staged!; await lost.check(); let held = lost.staged == first; try? FileManager.default.removeItem(at: first); await lost.check()
         check("받아 둔 것이 사라졌으면 다시 받는다", held && lost.state == .ready("0.9.2") && lost.staged != first && lost.staged.map { Updater.version(of: $0) } == "0.9.2", (held, lost.state, lost.problem)); lost.automatic = false; lost.automatic = true
 
+        // 화면. 창은 화면 밖에 둔다
+        var quits = 0; Quit.now = { quits += 1 }; Settings.store.set(nil, forKey: "updated")
+        func screen(_ u: Updater) -> NSWindow { stage(NSHostingView(rootView: ZStack(alignment: .topTrailing) { Color.white; UpdateCapsule(updater: u) }.overlay { UpdateCard(updater: u) }.frame(width: 860, height: 680)), 860, 680) }
+        func press(_ w: NSWindow, _ i: Int) async { await wait(0.6); let b = buttons(w); if b.indices.contains(i) { click(w, b[i]) } else { check("단추가 있다", false, (i, b)) }; await wait(0.3) }
+        let none = made("same"); await none.check(byHand: true); check("직접 확인했는데 새것이 없으면 그렇다고 알린다", none.card == .latest && none.state == .none, none.card as Any)
+        let sour = made("older"); await sour.check(byHand: true); check("받지 못하면 왜 그런지 알린다", { if case .failed(let why) = sour.card { why.contains("새롭지 않습니다") } else { false } }(), sour.card as Any); sour.dismiss(); check("알림을 닫는다", sour.card == nil)
+        let calm = made("good"); var seen: [Updater.State] = []; let eye = calm.$state.sink { seen.append($0) }; await calm.check(); eye.cancel()
+        check("저절로 받을 때는 화면을 막지 않고 알림만 붙인다", calm.card == nil && seen == [.none, .loading("0.9.2"), .ready("0.9.2")], (calm.card as Any, seen))
+        check("달라진 점과 크기를 함께 받는다", calm.news == Updater.News(version: "0.9.2", text: "- **시험** 배포", size: 1), calm.news)
+        var w = screen(calm); await press(w, 0); check("알림을 누르면 달라진 점이 나온다", calm.card == .offer && quits == 0, calm.card as Any)
+        let row = buttons(w); await wait(0.6); check("알림, 나중에, 지금 업데이트 단추가 있다", buttons(w).count == 3, row); await press(w, 1); check("나중에를 누르면 닫히고 알림은 남는다", calm.card == nil && calm.state == .ready("0.9.2") && quits == 0, (calm.card as Any, calm.state))
+        calm.show(); await calm.check(byHand: true); check("받아 둔 뒤에 직접 확인하면 그것을 보인다", calm.card == .offer, calm.card as Any); calm.dismiss(); w.orderOut(nil)
+        let hasty = made("good"), going = Task { await hasty.check(byHand: true) }; await until(8) { if case .loading = hasty.state { true } else { false } }; let early = hasty.card; hasty.install(); let mid = hasty.card; await going.value
+        check("받는 중에 업데이트를 누르면 받는 대로 바꾸기 시작한다", early == .offer && mid == .working && hasty.installing && hasty.step == .close && quits == 1, (early as Any, mid as Any, hasty.installing, hasty.step, quits))
+        hasty.dismiss(); hasty.install(); check("바꾸기 시작하면 닫히지도, 두 번 시작되지도 않는다", hasty.card == .working && quits == 1, (hasty.card as Any, quits))
+        try? "x".write(to: hasty.staged!.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8); await hasty.finish(reopen: false)
+        let sorry = made("good"); sorry.start(); check("바꾸지 못했으면 다시 열렸을 때 알린다", { if case .failed(let why) = sorry.card { why.contains("서명이") } else { false } }() && Updater.version(of: app) == "0.9.1" && Settings.store.object(forKey: "updated") == nil, sorry.card as Any)
+        for asked in [true, false] {          // 바뀐 앱이 처음 켜졌을 때
+            Settings.store.set(["version": "0.9.1", "text": "- 하나", "asked": asked] as [String: Any], forKey: "updated"); let after = made("same"); after.start()
+            check(asked ? "시킨 업데이트가 끝나면 마쳤다고 보인다" : "끌 때 저절로 바뀐 것은 작게 알린다", after.card == (asked ? .done : nil) && after.arrived == Updater.News(version: "0.9.1", text: "- 하나"), (after.card as Any, after.arrived as Any))
+            w = screen(after); await press(w, 0); check(asked ? "계속하기를 누르면 닫힌다" : "작은 알림을 누르면 달라진 점이 나온다", asked ? after.card == nil && after.arrived == nil : after.card == .done, (after.card as Any, after.arrived as Any)); w.orderOut(nil)
+            let again = made("same"); again.start(); check("한 번만 알린다", again.card == nil && again.arrived == nil)
+        }
+
         let u = made("good"); await u.check(); check("새 버전을 받아 둔다", u.state == .ready("0.9.2"), (u.state, u.problem)); guard let new = u.staged else { return }
         check("아직 바꾸지는 않는다", Updater.version(of: app) == "0.9.1"); await u.finish()
-        check("끌 때 바꾼다", Updater.version(of: app) == "0.9.2" && (try? Updater.signer(of: app)) != nil, Updater.version(of: app)); check("받은 파일을 남기지 않는다", !FileManager.default.fileExists(atPath: new.deletingLastPathComponent().path))
+        check("끌 때 바꾼다", Updater.version(of: app) == "0.9.2" && (try? Updater.signer(of: app)) != nil, Updater.version(of: app))
+        let kept2 = Settings.store.object(forKey: "updated") as? [String: Any]; check("다음에 켤 때 알릴 것을 적어 둔다", kept2?["version"] as? String == "0.9.2" && kept2?["text"] as? String == "- **시험** 배포" && kept2?["asked"] as? Bool == false, kept2 as Any); check("받은 파일을 남기지 않는다", !FileManager.default.fileExists(atPath: new.deletingLastPathComponent().path))
         let late = made("good"); await late.check(); check("바꾼 뒤에는 새로 받을 것이 없다", late.state == .none && late.problem.isEmpty, (late.state, late.problem))
         try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: app.deletingLastPathComponent().path); let fixed = made("newer"); await fixed.check()
         check("바꿀 수 없는 자리에 있으면 새 버전이 나왔다고만 알린다", fixed.state == .manual("0.9.9") && fixed.staged == nil, fixed.state); try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: app.deletingLastPathComponent().path)

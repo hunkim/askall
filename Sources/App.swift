@@ -22,7 +22,6 @@ final class AskModel: ObservableObject {
     @Published private(set) var talking = false          // 이어서 물을 대화가 있다
     @Published private(set) var busy = [false, false, false, false]          // 답하는 중인 곳
     @Published private(set) var waiting = false          // 승인이나 로그인처럼 사람이 해 줄 일을 기다린다
-    @Published var asksFresh = false          // 둥둥이에게 물으면 새 대화로 시작한다
     private(set) var shown = false          // 창이 열려 있다
     private(set) var awake: NSObjectProtocol?
     private var watching: AnyCancellable?, resting: Task<Void, Never>?
@@ -118,7 +117,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private enum Step { case running, closing, closed }
     private var step = Step.running
 
-    func applicationDidFinishLaunching(_ n: Notification) { buddy.start(); updater.start() }
+    func applicationDidFinishLaunching(_ n: Notification) {
+        buddy.start(); updater.start()
+        buddy.news = { [weak self] in
+            guard let u = self?.updater else { return nil }
+            switch u.state { case .ready(let v), .manual(let v): return (v, { self?.open(); u.show() }); default: return nil }
+        }
+    }
 
     /// 창을 앞으로 꺼낸다. 닫혀 있으면 새로 연다.
     func show() { openWindow(); NSApplication.shared.activate(ignoringOtherApps: true) }
@@ -139,7 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if step == .closed { return .terminateNow }
         if step == .closing { return .terminateLater }
         step = .closing
-        s.windows.forEach { $0.orderOut(nil) }
+        for w in s.windows where w is NSPanel || !updater.installing { w.orderOut(nil) }          // 업데이트하는 동안에는 어디까지 했는지 보이게 창을 둔다
         Task { await model.close(); await updater.finish(); step = .closed; s.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }
@@ -162,7 +167,7 @@ struct AskAllApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("Ask All에 관하여", action: Self.about)
-                Button("업데이트 확인…") { Task { await delegate.updater.check(byHand: true) } }
+                Button("업데이트 확인…") { delegate.open(); Task { await delegate.updater.check(byHand: true) } }
                 UpdateToggle(updater: delegate.updater)
             }
             CommandGroup(replacing: .newItem) {

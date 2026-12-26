@@ -10,16 +10,15 @@ struct ContentView: View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                switch updater.state {
-                case .none: EmptyView()
-                case .ready(let v): CapsuleButton("다시 시작해 업데이트", "arrow.triangle.2.circlepath", "새 버전 \(v)을 받아 두었습니다. 그냥 두면 앱을 끌 때 바뀝니다.") { Task { await updater.act() } }
-                case .manual(let v): CapsuleButton("새 버전 받기", "arrow.down.circle", "새 버전 \(v)이 나왔습니다. 내려받기 페이지를 엽니다.") { Task { await updater.act() } }
-                }
+                UpdateCapsule(updater: updater)
             }.padding(.trailing, Board.edge).frame(height: 42)
             GeometryReader { g in board(g.size) }
             composer.padding(.horizontal, Board.edge).padding(.bottom, 18)
         }
         .background(LinearGradient(colors: [.canvasTop, .canvasBottom], startPoint: .top, endPoint: .bottom))
+        .disabled(updater.card != nil).accessibilityHidden(updater.card != nil)
+        .overlay { UpdateCard(updater: updater) }
+        .onChange(of: updater.card == nil) { if $1 { model.focusCount += 1 } }
         .ignoresSafeArea(edges: .top)
         .frame(minWidth: 860, minHeight: 680)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

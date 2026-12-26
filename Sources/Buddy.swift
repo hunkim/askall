@@ -11,6 +11,7 @@ final class Buddy: NSObject, ObservableObject, NSWindowDelegate {
 
     let face = BuddyFace(frame: NSRect(x: 0, y: 0, width: 66, height: 66)), draft = Draft()
     private(set) var body: BuddyPanel!, pill: BuddyPanel!
+    var news: () -> (version: String, show: () -> Void)? = { nil }          // 받아 둔 새 버전
     private let model: AskModel, open: () -> Void
     private var waking: Task<Void, Never>?, coming: Task<Void, Never>?, leaving: Task<Void, Never>?, watching: AnyCancellable?
     private var covered = false          // 전체 화면이라 비켜 있다
@@ -102,9 +103,6 @@ final class Buddy: NSObject, ObservableObject, NSWindowDelegate {
 
     // MARK: 입력창
 
-    /// 창이 닫혀 있으면 새 대화로 묻는다. 아직 답하는 중이거나 보지 않은 답이 있으면 그 대화를 지우지 않고 이어서 묻는다.
-    private var fresh: Bool { !model.shown && !model.running && face.mark == .none }
-
     /// 지나가던 마우스에는 열리지 않게 잠깐 머물러야 연다. 열면 글쇠를 가져오므로, 다른 곳에 글을 치는 동안에는 기다린다.
     private func come() {
         leaving?.cancel(); coming?.cancel()
@@ -115,7 +113,7 @@ final class Buddy: NSObject, ObservableObject, NSWindowDelegate {
     }
     func unfold() {
         guard body.isVisible, !pill.isVisible else { return }
-        model.asksFresh = fresh; face.happy = true
+        face.happy = true
         place(); pill.orderFrontRegardless(); pill.makeKey(); body.orderFrontRegardless()
         draft.focus()
     }
@@ -136,12 +134,12 @@ final class Buddy: NSObject, ObservableObject, NSWindowDelegate {
     }
     func windowDidResignKey(_ n: Notification) { if pill.isVisible { fold() } }
 
+    /// 둥둥이에게 물으면 언제나 새 대화로 시작한다. 앞 대화에 이어서 물으려면 창에서 묻는다.
     private func send() {
-        let q = AskModel.clean(draft.text), new = model.asksFresh
+        let q = AskModel.clean(draft.text)
         guard !q.isEmpty else { return }
         fold(clear: true)
-        if new { model.newChat() }
-        open(); model.ask(q)
+        model.newChat(); open(); model.ask(q)
     }
 
     /// 둥둥이 왼쪽에, 자리가 없으면 오른쪽에 놓는다. 여러 줄이 되면 위로 늘어난다.
@@ -169,13 +167,14 @@ final class Buddy: NSObject, ObservableObject, NSWindowDelegate {
     /// 창을 닫았으면 거기까지는 본 것이다
     func seen() { face.mark = model.waiting ? .needed : .none }
 
-    private func popMenu() {
-        fold()
+    private func popMenu() { fold(); menu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
+    func menu() -> NSMenu {
         let m = NSMenu()
+        if let n = news() { m.addItem(Choice("새 버전 \(n.version) 업데이트…", n.show)); m.addItem(.separator()) }
         for (title, hours) in [("1시간 스누즈", 1.0), ("3시간 스누즈", 3), ("1일 스누즈", 24)] { m.addItem(Choice(title) { [weak self] in self?.hide(until: Date().addingTimeInterval(hours * 3600)) }) }
         m.addItem(Choice("숨기기 (⌘⇧D로 다시 보기)") { [weak self] in self?.hide(until: .distantFuture) })
         m.addItem(.separator()); m.addItem(Choice("Ask All 종료") { Quit.now() })
-        m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        return m
     }
     private final class Choice: NSMenuItem {
         private let act: () -> Void
@@ -227,7 +226,7 @@ private struct BuddyField: View {
     @ObservedObject var draft: Draft
     let send: () -> Void, close: () -> Void, sized: (CGFloat) -> Void
     var body: some View {
-        AskField(hint: model.asksFresh ? AskModel.first : model.hint, text: $draft.text, running: model.running, focusCount: draft.focusCount, send: send, stop: model.stop)
+        AskField(hint: AskModel.first, text: $draft.text, running: model.running, focusCount: draft.focusCount, send: send, stop: model.stop)
             .background(GeometryReader { g in Color.clear.onAppear { sized(g.size.height) }.onChange(of: g.size.height) { sized($1) } })
             .frame(width: Buddy.wide).fixedSize(horizontal: false, vertical: true)
             .frame(maxHeight: .infinity, alignment: .bottom).padding(Buddy.margin)

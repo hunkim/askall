@@ -13,7 +13,7 @@ app() {   # 폴더 버전 [서명] [식별자] [필요한 macOS]
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $2" -c "Set :CFBundleIdentifier ${4:-com.hunkim.askall.test}" -c "Set :LSMinimumSystemVersion ${5:-14.0}" "$A/Contents/Info.plist"
   codesign --force --options runtime --sign "${3:-$SIGN_ID}" "$A" 2>/dev/null
 }
-feed() { echo "{\"tag_name\": \"v$2\", \"assets\": [{\"name\": \"AskAll.dmg\", \"browser_download_url\": \"$URL/${3:-$1}.dmg\"}]}" > "$OUT/www/$1.json"; }          # 이름, 안내하는 버전, [설치 파일]
+feed() { echo "{\"tag_name\": \"v$2\", \"body\": \"- **시험** 배포\\n\\nSHA-256\", \"assets\": [{\"name\": \"AskAll.dmg\", \"size\": 1, \"browser_download_url\": \"$URL/${3:-$1}.dmg\"}]}" > "$OUT/www/$1.json"; }          # 이름, 안내하는 버전, [설치 파일]
 dmg() {   # 한꺼번에 만들어도 서로 걸리지 않게, 디스크를 열지 않는 방법으로 만든다
   hdiutil makehybrid -quiet -hfs -hfs-volume-name "Ask All" -o "$OUT/$1.raw.dmg" "$OUT/$1" && hdiutil convert -quiet -format UDZO -o "$OUT/www/$1.dmg" "$OUT/$1.raw.dmg"
   [ "$1" = bare ] || codesign --force --sign "$SIGN_ID" "$OUT/www/$1.dmg" 2>/dev/null; feed "$1" 0.9.2

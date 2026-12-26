@@ -35,6 +35,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     private var closing: Task<Void, Never>?  // 앱이 끄는 중이다. 그사이 온 질문은 다시 켜서 보낸다
     private var stuck = false                // 보내지 못한 질문이 입력줄에 남아 있다
     private var halted = false               // 이번 질문을 멈추는 Esc를 이미 보냈다
+    private var renewed = false              // 이번 질문을 보내려고 반납된 세션을 새로 열었다
     private var screen = "", launched = Date()
     private var opened = false, stray = false          // 터미널을 사용자가 꺼냈다, 사람이 볼 화면이라 저절로 나왔다
     private var began = Date(), finished = Date()      // 이번 질문을 보낸 때와 답이 끝난 때
@@ -122,8 +123,12 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
 
     /// 가져오지 않는다. 입력줄에 되돌아온 질문은 지워서 다음 질문을 막지 않게 한다.
     func giveUp() {
-        guard state == .taken else { return }
-        queue = []; sent?.status = Self.notSent; pty?.write("\u{1b}")
+        guard state == .taken || held else { return }
+        queue = []; sent?.status = Self.notSent; back()
+    }
+    private func back() {
+        guard state == .taken || held else { return }
+        pty?.write("\u{1b}")
         Task { try? await Task.sleep(for: .milliseconds(500)); if state == .other { pty?.write(Self.interrupt) } }
     }
 
@@ -138,7 +143,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     private func halt() { halted = true; pty?.write("\u{1b}") }
 
     func newChat() {
-        let had = talked || sending
+        let had = talked || sending || state == .taken || held
         run += 1; queue = []; unsent = nil; asked = false; talked = false
         chats += 1; reader?.cancel(); reader = nil; talk = .init(); sent = nil; extra = [:]; opened = false; unsettled = false
         refreshNote(); front()
@@ -147,7 +152,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
         Task {
             if let closing { await closing.value }          // 쉬러 가던 중이다. 다시 켜면 새 대화다
             else {
-                if state == .running { halt() } else { giveUp() }
+                if state == .running { halt() } else { back() }          // 그사이 줄 선 새 질문은 버리지 않는다
                 for _ in 0..<50 where state != .ready || sending { try? await Task.sleep(for: .milliseconds(100)) }
                 if state == .ready {
                     pty?.write("/new"); try? await Task.sleep(for: .milliseconds(400))
@@ -164,7 +169,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
         guard state == .ready, !sending, !clearing, closing == nil, !queue.isEmpty, !unsettled || Date().timeIntervalSince(finished) > 1.5 else { return }
         sending = true
         let asked = queue.removeFirst(), q = Self.asQuestion(asked), id = run, p = pty
-        sent = Sent(question: asked); began = Date(); halted = false
+        sent = Sent(question: asked); began = Date(); halted = false; renewed = false
         refreshNote(); follow()
         Task {
             pty?.write("\u{1b}[200~" + q + "\u{1b}[201~")
@@ -181,6 +186,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
             if go, id != run, !halted, state == .running { halt() }        // 누르자마자 중지했다
             sending = false; pump()
             try? await Task.sleep(for: .seconds(2))
+            await settle()
             guard p === pty, id == run, !sending, state == .other else { return }
             if drafted(q) { stuck = true; sent?.status = "질문이 freebuff의 입력줄에 남아 있습니다"; sent?.failed = true; refreshNote(); Log.freebuff.error("질문이 입력줄에 남아 있음") }
             stray = true; front()
@@ -328,7 +334,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
         refreshNote(); front()
         // 모델 선택처럼 사람이 골라야 하는 화면이 계속 떠 있으면 터미널을 꺼낸다. 질문을 넣는 동안에도 잠깐 이 상태가 된다
         guard s == .other else { return }
-        Task { try? await Task.sleep(for: .seconds(1.5)); if state == .other, !sending, !clearing { stray = true; front() } }
+        Task { try? await Task.sleep(for: .seconds(1.5)); await settle(); if state == .other, !sending, !clearing { stray = true; front() } }
     }
 
     /// 화면 아래쪽(입력줄이 있는 곳)의 문구로 상태를 알아본다. 답변에 같은 문구가 나와도 헷갈리지 않게 가장 아래의 것을 본다.
@@ -342,9 +348,23 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
         return text.contains("Press ENTER to login") ? .login : .other
     }
 
+    /// 세션을 여는 동안 freebuff가 질문을 붙들고 보이는 카드
+    private var held: Bool { state == .other && Self.card(screen, "Esc:backtodraft") }
+    /// 세션을 여는 중이면 다 열릴 때까지 기다린다. 사람이 볼 화면이 아니다.
+    private func settle() async { for _ in 0..<60 where state == .other && Self.card(screen, "Yourmessageissaved") { try? await Task.sleep(for: .milliseconds(500)) } }
+    static func card(_ screen: String, _ words: String) -> Bool {
+        FreebuffChat.squeeze(screen.components(separatedBy: "\n").filter { !$0.allSatisfy(\.isWhitespace) }.suffix(12).joined()).contains(words)
+    }
+    /// 오래 쉬거나 다른 곳의 freebuff를 끄면 세션이 반납된다. 그 뒤에 물으면 freebuff가 다시 시도할지 묻는다. 방금 앱에서 보낸 질문이면 Enter를 한 번 눌러 새 세션으로 보낸다.
+    /// 다른 곳에서 쓰는 중이면 이 화면 대신 가져올지 묻는 화면이 나오고, 그것은 사용자가 정한다.
+    private func renew() {
+        guard !renewed, sent?.status == Self.thinking, Self.card(screen, "Thissessionwasreleased"), Self.card(screen, "Enter:retry") else { return }
+        renewed = true; Log.freebuff.info("반납된 세션을 새로 엶"); pty?.write("\r")
+    }
+
     private func read(_ text: String) {
         guard pty != nil else { return }
-        screen = text
+        screen = text; renew()
         let now = Self.state(of: text)
         guard now != state, now != .other || state != .starting || Date().timeIntervalSince(launched) > 4 else { return }        // 켜지는 동안의 화면은 넘긴다
         if now == .ready || now == .running { stuck = false }

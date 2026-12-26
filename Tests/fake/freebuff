@@ -7,6 +7,7 @@ old = termios.tcgetattr(0); tty.setraw(0)
 out = lambda s: (sys.stdout.write(s.replace('\n', '\r\n')), sys.stdout.flush())
 note = lambda **k: log('freebuff', **k)
 lines, text, until, buf, paste, attached, armed = [], '', 0, b'', False, '', 0
+renewed, opens = False, 0
 login, taken, asking, focused = flag('fb-login'), flag('fb-taken'), False, True
 chats = f"{os.environ.get('STRESS_MANICODE', '.')}/projects/{os.path.basename(os.getcwd())}/chats"
 def new_chat():
@@ -45,10 +46,12 @@ for s in (signal.SIGHUP, signal.SIGTERM): signal.signal(s, lambda n, _: (note(ki
 def draw():
     hint = 'Add to the current task' if until else 'Enter a coding task'
     if asking == 'model': return out('\x1b[2J\x1b[HPick a model\n> Solar Pro 4\n  Other')
+    if asking == 'released': return out('\x1b[2J\x1b[H┌──────────────────────────────┐\n│ This session was released. Choose a \n│ model to start a new session.\n│ Enter: retry  Esc: back to draft\n└──────────────────────────────┘\nSolar')
+    if asking == 'opening': return out('\x1b[2J\x1b[H┌──────────────────────────────┐\n│ Starting your model session… Your\n│ message is saved.\n│ Esc: back to draft\n└──────────────────────────────┘\nSolar')
     if asking: return out('\x1b[2J\x1b[HYour paid session is in use elsewhere.\nEnter: take over  Esc: back to draft')
     out('\x1b[2J\x1b[H' + ('Press ENTER to login...' if login else '\n'.join(lines[-20:]) + '\n----\n' + (ad() if flag('fb-ad') else offer() if flag('fb-offer') else '') + (f'📄 {len(attached)} chars\n' if attached else '') + '> ' + (text or hint) + '\n----\nSolar'))
 def send():
-    global text, until, lines, asking, attached, current
+    global text, until, lines, asking, attached, current, renewed
     q, text = (attached + text).strip(), ''; attached = ''
     if q.startswith('!'): return note(shell=q[1:])
     if q == '/new': lines = []; new_chat(); return note(new=True)
@@ -56,6 +59,7 @@ def send():
     if q.startswith('/') or q in ('exit', 'help', 'logout', 'new'): return note(command=q)
     if not q: return
     if taken: asking, text = True, q; return
+    if flag('fb-released') and not renewed: asking, text = 'released', q; return
     note(q=q, busy=bool(until)); lines.append('Q ' + q[:200]); until = time.time() + (60 if '오래' in q else 1.5); current = q; asked(q)
     if q == '죽기': note(crash=True); os._exit(9)
 out('\x1b[?1049h\x1b[?2004h\x1b[?1004h'); draw()
@@ -85,6 +89,11 @@ while True:
                 if m[3] == b'm': note(click=[int(m[1]), int(m[2])])
                 buf = buf[m.end():]; continue
             if asking == 'model' and buf[:1] in (b'\x1b', b'\r'): asking = False; buf = buf[1:]; continue
+            if asking in ('released', 'opening') and buf[:1] in (b'\x1b', b'\r'):
+                go = buf[:1] == b'\r'; buf = buf[1:]; note(retry=go)
+                if not go: asking = False
+                elif asking == 'released' and not flag('fb-refused'): asking, opens = 'opening', time.time() + 5
+                continue
             if asking and buf[:1] in (b'\x1b', b'\r'):
                 asking = False; took = buf[:1] == b'\r'; note(take_over=took); buf = buf[1:]
                 if took: taken = False; send()
@@ -104,4 +113,5 @@ while True:
             if paste: got += c
             else: text += c
         draw()
+    if asking == 'opening' and time.time() > opens: asking, renewed = False, True; send(); draw()
     if until and time.time() > until: lines.append('A done'); answered(current); until = 0; draw()
