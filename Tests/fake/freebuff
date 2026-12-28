@@ -21,6 +21,7 @@ def asked(q):
     talk.append(dict(id=f'user-{time.time()}', variant='user', content='' if long else q, timestamp='10:19 AM', **({'textAttachments': [{'id': 'a', 'content': q}]} if long else {})))
     save_chat(); talk.append(dict(id=f'ai-{time.time()}', variant='ai', content='', blocks=[], timestamp='10:19 AM', metadata={'allowInlineAds': True}))
 def answered(q, stopped=False):
+    q = q.split('\n\n첨부한 파일:')[0]
     m, past = talk[-1], [t['content'] for t in talk[:-2] if t['variant'] == 'user']
     b = [dict(type='text', content='질문을 살펴보겠습니다.', textType='reasoning')]
     if '파일' in q:

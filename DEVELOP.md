@@ -23,6 +23,7 @@ Xcode 명령어 도구만 있으면 된다. 내려받는 부품은 없다.
 | `Freebuff.swift`, `FreebuffChat.swift`, `PTY.swift`, `Resources/terminal.html` | freebuff 터미널과 저장된 대화 읽기 |
 | `Buddy.swift`, `BuddyFace.swift` | 화면 위를 떠다니는 둥둥이와 그 옆의 입력창 |
 | `Updater.swift`, `Update.swift` | 새 버전을 받아 확인하고 바꾸기, 그 과정을 보이는 화면 |
+| `Attach.swift` | 질문에 붙인 파일: 사본 만들기, 입력창의 첨부 단추와 붙여넣기와 끌어 놓기 |
 | `Files.swift`, `System.swift` | 답변에 나온 파일 열기, 셸 환경과 설정과 로그 |
 
 네 칸은 글꼴, 색, 말풍선, 제목, 목록, 표가 같다. 창이 넓으면 네 칸이 나란히, 좁으면 두 칸씩 두 줄로 놓이고, 칸 사이를 끌면 너비가 바뀐다.
@@ -61,6 +62,7 @@ Xcode 명령어 도구만 있으면 된다. 내려받는 부품은 없다.
 답변과 웹 페이지는 남이 쓴 글이다. 그 글이 사람 대신 무언가를 하게 두지 않는다.
 
 - **승인은 사람이 한다.** 승인 카드는 명령과 함께 온 값을 모두 보이고, 보이지 않는 글자는 드러내고, 한 번에 하나씩 묻는다. 막 뜬 카드의 단추는 두 번 누르기에 딸려 눌리지 않게 잠시 기다린다.
+- **붙인 파일은 사본만 준다.** 붙일 때 한 번 베끼고, 보낼 때 칸마다 그 작업 폴더의 `attachments/`에 하나씩 준다. SolarWorks에는 `file_refs`, Hermes에는 질문 끝에 적은 경로와 `image` 블록, Freebuff에는 질문 끝에 적은 상대 경로(그림이면 freebuff가 알아보고 모델에 보인다), Daum에는 페이지의 파일 단추로 건넨다. Daum은 다 올린 뒤에야 질문을 보내므로 그동안 기다린다.
 - **사람이 보지 않은 글은 보내지 않는다.** 답변이 권하는 질문과 `--ask`는 입력창에 넣기만 한다.
 - **freebuff에 넣는 글은 `asQuestion`을 거친다.** 보이지 않는 글자 뒤에 숨은 `!`도 명령이 되지 않는지 모든 글자로 시험한다.
 - **파일은 종류를 보고 연다.** 실행될 수 있는 파일은 Finder에서 보여 주기만 하고, 파일에 따로 적힌 여는 앱은 따르지 않는다.
@@ -85,6 +87,7 @@ Xcode 명령어 도구만 있으면 된다. 내려받는 부품은 없다.
 
     swiftc -O -D STRESS -swift-version 5 -parse-as-library -target arm64-apple-macos14.0 -o /tmp/stress Sources/*.swift Tests/*.swift
     export STRESS_RESOURCES=$PWD/Resources STRESS_DIR=/tmp/stress-work STRESS_ONLY=none
+    /tmp/stress --files hermes "무슨 내용이야?" 보고서.pdf   # 파일을 붙여 묻기 (또는 solar)
     /tmp/stress --talk hermes       # 이어 묻기, 중지, 끊긴 뒤 잇기, 새 대화 (또는 solar)
     /tmp/stress --quit hermes       # 긴 명령을 실행하는 중에 닫기 (또는 solar)
     /tmp/stress --freebuff          # 앱에 보이는 대화를 시간과 함께 적는다. 다른 곳에서 쓰는 중이면 그만둔다

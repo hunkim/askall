@@ -5,15 +5,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from common import *
 PAGE = '''<!doctype html><meta charset=utf-8><title>가짜 Daum</title><div class="aio-chat-topbar"><button class="aio-chat-topbar__btn" onclick="document.body.dataset.menu = 1">메뉴</button></div><div id=log></div>
-<form class="aio-chat-composer" onsubmit="return false"><textarea class="moai-composer__input" maxlength=5000></textarea><button class="moai-composer__send" disabled>보내기</button></form>
+<form class="aio-chat-composer" onsubmit="return false"><input type=file multiple class="moai-composer__file-input" hidden><div id=files></div><textarea class="moai-composer__input" maxlength=5000></textarea><button class="moai-composer__send" disabled>보내기</button></form>
 <script>
 const t = document.querySelector('textarea'), form = document.querySelector('form'), log = document.querySelector('#log');
-let stop = null;
+let stop = null, files = [];
+const pick = document.querySelector('input'), box = document.querySelector('#files');
+const show = () => { box.innerHTML = files.map(f => '<div class=moai-composer__attachment>' + f.name + '<button type=button class=moai-composer__attachment-remove>x</button></div>').join('');
+  box.querySelectorAll('button').forEach((b, i) => b.onclick = () => { files.splice(i, 1); show(); }); };
+pick.addEventListener('change', () => { const some = [...pick.files]; pick.value = ''; setTimeout(() => { files = files.concat(some); show(); }, 200); });
 customElements.define('aurora-ui', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<div class=aurora-ui><p class=aurora-block__text>답</p></div>'; } });
 const add = (kind, text) => { const e = document.createElement('div'); e.className = 'aio-chat-msg--' + kind; e.textContent = text; log.append(e); return e; };
-function ask(q) {
+function ask(q, up) {
+  if (files.length && !up) {        // 다 올린 뒤에 보낸다. 그동안 글은 입력창에 남아 있다
+    if (q.includes('못 올릴')) return setTimeout(() => form.insertAdjacentHTML('beforeend', '<div class=aio-chat-composer__snackbar>파일을 올리지 못했습니다</div>'), 300);
+    return setTimeout(() => ask(q, true), q.includes('천천히') ? 2500 : 600);
+  }
   if (document.querySelector('.is-streaming')) return add('error', '답하는 중에 보냄');
-  add('user', q); t.value = ''; t.dispatchEvent(new Event('input'));
+  add('user', q + files.map(f => ' [' + f.name + ' ' + f.size + ']').join('')); files = []; show(); t.value = ''; t.dispatchEvent(new Event('input'));
   if (q.includes('다시 열릴')) sessionStorage.talk = q;
   if (q.includes('확인창') && !sessionStorage.ok) return document.body.insertAdjacentHTML('beforeend', '<div class=aio-chat-alert><div class=aio-chat-alert__panel role=alertdialog>추가 확인이 필요합니다</div></div>');
   if (q.includes('사람인지') && !sessionStorage.ok) return location.href = '/captcha';
@@ -24,14 +32,14 @@ function answer(q) {
   setTimeout(() => {
     const a = add('ai', '답: ' + q); a.classList.add('is-streaming');
     a.insertAdjacentHTML('beforeend', ' <a id=out href="https://example.com/a?b=1" target=_blank>출처</a> <a id=same href="https://example.com/same">같은 창</a> <a id=pop href="javascript:window.open(\\'https://example.com/pop\\')">창</a><aurora-ui></aurora-ui>');
-    const b = form.querySelector('button'); b.className = 'moai-composer__send moai-composer__send--stop'; b.disabled = false;
+    const b = form.querySelector('button.moai-composer__send'); b.className = 'moai-composer__send moai-composer__send--stop'; b.disabled = false;
     const end = why => { clearTimeout(timer); a.classList.remove('is-streaming'); if (why) a.dataset.stopped = 1; b.className = 'moai-composer__send'; b.disabled = !t.value.trim(); stop = null; };
     const timer = setTimeout(end, q.includes('오래') ? 60000 : 1200); stop = () => end(true);
   }, 300);
 }
-t.addEventListener('input', () => setTimeout(() => { if (!stop) form.querySelector('button').disabled = !t.value.trim(); }, 50));
+t.addEventListener('input', () => setTimeout(() => { if (!stop) form.querySelector('button.moai-composer__send').disabled = !t.value.trim(); }, 50));
 if (sessionStorage.talk) { const q = sessionStorage.talk; delete sessionStorage.talk; add('user', q); answer(q); }      // 진짜 페이지처럼 하던 대화를 되살린다
-form.querySelector('button').addEventListener('click', () => stop ? stop() : t.value.trim() && ask(t.value));
+form.querySelector('button.moai-composer__send').addEventListener('click', () => stop ? stop() : t.value.trim() && ask(t.value));
 </script>'''
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass

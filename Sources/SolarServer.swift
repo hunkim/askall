@@ -96,12 +96,14 @@ final class SolarServer {
 
     /// 질문을 보내고, 그 질문이 처리되기 시작한 뒤의 이벤트를 차례로 돌려준다.
     /// after: 이미 받은 마지막 이벤트 번호(이어서 물을 때 지난 답을 다시 받지 않게). 받은 것 중 마지막 하나는 겹쳐 받는다. 보낼 것이 없으면 서버가 응답을 15초쯤 늦게 시작한다.
-    func ask(_ question: String, session: String, after: Int, wanted: () -> Bool) async throws -> AsyncThrowingStream<[String: Any], Error> {
+    func ask(_ question: String, files: [String] = [], session: String, after: Int, wanted: () -> Bool) async throws -> AsyncThrowingStream<[String: Any], Error> {
         let path = "/v1/sessions/\(session)/events/stream?deltas=agent.message&after_seq="
         let first = try await open(request("GET", path + "\(max(0, after - 1))"))
         guard wanted() else { throw CancellationError() }
+        var event: [String: Any] = ["type": "user.message", "content": [["type": "text", "text": question]]]
+        if !files.isEmpty { event["file_refs"] = files.map { ["path": $0] } }          // 작업 폴더에서 본 위치. SolarWorks가 자기 도구로 읽는다
         let mine: String
-        do { mine = try await post(session, ["type": "user.message", "content": [["type": "text", "text": question]]]) }
+        do { mine = try await post(session, event) }
         catch var e as Failure { if e.lost { e.code = 0 }; throw e }        // 받았는지 알 수 없다. 두 번 실행될 수 있으니 다시 보내지 않는다
         let again = { [weak self] (at: Int) async throws -> URLSession.AsyncBytes? in try await self?.open(self!.request("GET", path + "\(at)")) }
         return AsyncThrowingStream { c in

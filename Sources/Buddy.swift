@@ -226,7 +226,7 @@ private struct BuddyField: View {
     @ObservedObject var draft: Draft
     let send: () -> Void, close: () -> Void, sized: (CGFloat) -> Void
     var body: some View {
-        AskField(hint: AskModel.first, text: $draft.text, running: model.running, focusCount: draft.focusCount, send: send, stop: model.stop)
+        AskField(hint: AskModel.first, text: $draft.text, running: model.running, focusCount: draft.focusCount, basket: draft.basket, attaches: false, send: send, stop: model.stop)
             .background(GeometryReader { g in Color.clear.onAppear { sized(g.size.height) }.onChange(of: g.size.height) { sized($1) } })
             .frame(width: Buddy.wide).fixedSize(horizontal: false, vertical: true)
             .frame(maxHeight: .infinity, alignment: .bottom).padding(Buddy.margin)

@@ -18,7 +18,10 @@ final class Daum: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate
     #endif
     static let home = URL(string: site + "?w=ai")!
 
-    private var queue: [String] = []
+    @Published private(set) var left = ""           // Daum이 받지 않아 빼고 물은 파일
+
+    private var queue: [Ask] = []
+    private var giving: [URL] = []      // 앱이 Daum의 파일 단추를 눌렀다. 고르는 창을 띄우지 않고 이것을 준다
     private var turn = 0                // 보내던 질문을 그만두면 바뀐다
     private var asking = ""             // 지금 보내고 답을 기다리는 질문
     private var since = 0.0             // 화면을 새로 열기 시작한 때. 그 전의 화면에는 묻지 않는다
@@ -36,6 +39,7 @@ final class Daum: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate
         super.init()
         web.navigationDelegate = self; web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
+        web.unregisterDraggedTypes()          // 놓은 파일은 앱의 입력창이 받는다
     }
 
     func start() {
@@ -43,7 +47,7 @@ final class Daum: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate
         web.load(URLRequest(url: Self.home))
     }
 
-    func newChat() { queue = []; turn += 1; note = ""; asked = false; start() }
+    func newChat() { queue = []; turn += 1; note = ""; left = ""; asked = false; start() }
 
     /// Daum의 메뉴를 연다: 지난 대화, 설정, 로그인
     func menu() { web.evaluateJavaScript("document.querySelector('.aio-chat-topbar__btn')?.click()") }
@@ -56,6 +60,7 @@ final class Daum: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate
                 let r = await script(Self.stopScript)
                 guard it == asking else { return }          // 그사이 다음 질문으로 넘어갔다
                 if r == "stopped" { return }
+                if r == "uploading" { since = Date().timeIntervalSince1970 * 1000 - 200; web.reload() }          // 다 올라가면 Daum이 스스로 보내 버린다. 화면을 다시 열어 막는다
                 if r != "soon" { break }
                 try? await Task.sleep(for: .milliseconds(250))          // 막 보냈으면 중지 단추가 조금 뒤에 나온다
             }
@@ -67,14 +72,15 @@ final class Daum: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate
         if (b) { b.click(); return 'stopped'; }
         if (document.querySelector('.aio-chat-login-card, .aio-chat-alert__panel')) return 'none';
         const mine = document.querySelectorAll('.aio-chat-msg--user').length;
+        if (s && s.clicked && mine === s.mine && document.querySelector('.moai-composer__attachment')) return 'uploading';
         return mine > document.querySelectorAll('.aio-chat-msg--ai').length || (s && s.clicked && mine === s.mine) ? 'soon' : 'none';
         """
 
     // MARK: 질문
 
     /// 지금 대화에 이어서 묻는다. 앞 질문이 있으면 차례를 기다린다.
-    func ask(_ q: String) {
-        queue.append(q); asked = true
+    func ask(_ q: String, files: [URL] = []) {
+        queue.append(Ask(q, files)); asked = true
         guard !working else { return }
         working = true
         Task {
@@ -84,18 +90,21 @@ final class Daum: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate
     }
 
     /// 입력창에 글을 넣고 전송 버튼을 한 번 누른 뒤, 답이 끝날 때까지 지켜본다. 화면이 열리는 중이거나 앞 답변이 남아 있으면 기다린다.
-    private func deliver(_ q: String) async {
+    private func deliver(_ q: Ask) async {
         let id = turn, mark = UUID().uuidString
-        asking = mark
-        var missing = 0, stuck = 0, retry = false
+        let (files, out) = Attach.forDaum(q.files)
+        asking = mark; left = Attach.names(out); giving = files
+        defer { giving = [] }
+        var missing = 0, stuck = 0, retry = false, unattached = false
         if offline || !Self.belongs(web.url) { start() }          // 칸이 다른 화면에 가 있으면 Daum AI로 돌아온다
         while stuck < 40, !offline {
-            let r = await script(Self.sendScript, ["text": q, "run": mark, "since": since, "retry": retry, "settle": 5000 * Helper.patience, "home": [Self.home.host!, Self.home.path]])
+            let r = await script(Self.sendScript, ["text": q.text, "files": files.count, "run": mark, "since": since, "retry": retry, "settle": 5000 * Helper.patience, "home": [Self.home.host!, Self.home.path]])
             guard id == turn else { return }
             let n = Self.notes[r] ?? (r == "answering" && !queue.isEmpty ? "대기 중" : "")
             if note != n { note = n }
             if r == "done" || r == "long" { return }
             if r == "refused" { break }
+            if r == "unattached" { unattached = true; break }
             if r == "clicked" || Self.asksPerson.contains(r) { retry = true }      // 그 뒤에 화면이 다시 열리면(로그인, 확인, 새로고침) 질문이 남아 있는지 보고, 없으면 다시 보낸다
             missing = r == "missing" ? missing + 1 : 0
             if missing == 8, !web.isLoading { start() }          // 입력창이 없는 화면이면 새로 연다
@@ -104,11 +113,11 @@ final class Daum: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate
             guard id == turn else { return }
         }
         // 보내지 못했다. Daum의 입력창을 보여 직접 보낼 수 있게 한다
-        note = offline ? "연결 안 됨" : "못 보냄"
+        note = offline ? "연결 안 됨" : unattached ? "파일을 못 붙임" : "못 보냄"
         Log.daum.error("질문을 보내지 못함 (연결 안 됨: \(self.offline))")
         _ = await script("document.documentElement.classList.add('askall-manual'); return ''")
     }
-    private static let notes = ["busy": "대기 중", "away": "로그인 중", "login": "로그인 필요", "check": "확인 필요", "long": "5,000자 넘음"]
+    private static let notes = ["busy": "대기 중", "away": "로그인 중", "login": "로그인 필요", "check": "확인 필요", "long": "5,000자 넘음", "attaching": "파일 붙이는 중", "uploading": "파일 올리는 중"]
     private static let asksPerson = ["away", "login", "check"]           // 사용자가 Daum의 화면에서 직접 해야 하는 일. 대신 누르지 않고 기다린다
     static let sendScript = """
         if (performance.timeOrigin < since) return 'missing';                                          // 새 대화를 열기 전의 화면이다
@@ -126,16 +135,26 @@ final class Daum: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate
         // 답하는 중이거나, 질문은 나왔는데 답이 아직 없다. 오류로 답이 없을 수도 있어 30초까지만 기다린다
         const streaming = !!document.querySelector('.aio-chat-msg--ai.is-streaming'), busy = streaming || mine > ai && now - window.__askAllSeen.at < 30000;
         if (s && s.run === run && s.clicked) {
+          if (mine === s.mine && files && t.value.trim()) return document.querySelector('.aio-chat-composer__snackbar') || now - s.at > 300000 ? 'refused' : 'uploading';     // 다 올린 뒤에 보낸다. 못 올리면 까닭을 띄운다
           if (mine === s.mine) return t.value.trim() ? 'clicked' : now - s.at < 10000 ? 'answering' : 'refused';               // 눌렀는데 질문이 나타나지 않는다
           if (mine > ai && !streaming && window.__askAllAlert === run) return 'refused';                                       // 확인 창을 그냥 닫았다. 다시 보내면 또 뜬다
           return busy ? 'answering' : 'done';
         }
         const plain = x => x.replace(/\\s+/g, ' ').trim();
-        if (retry && mine && (busy || mine <= ai) && plain(asked[mine - 1].innerText) === plain(text)) return busy ? 'answering' : 'done';     // 이미 들어가 있다
+        if (retry && mine && (busy || mine <= ai) && plain((asked[mine - 1].querySelector('.aio-chat-msg__bubble') || asked[mine - 1]).innerText) === plain(text)) return busy ? 'answering' : 'done';     // 이미 들어가 있다
         if (busy) return 'busy';
         if (retry && performance.now() < settle) return 'settling';                                                            // 대화를 다시 불러오거나 Daum이 스스로 이어서 답할 틈을 준다
         if (t.disabled || t.readOnly) return 'locked';
         if (!s || s.run !== run) {
+          const has = document.querySelectorAll('.moai-composer__attachment').length, a = window.__askAllFiles;
+          if (!a || a.run !== run) {
+            if (has) { document.querySelector('.moai-composer__attachment-remove')?.click(); return 'waiting'; }               // 앞에 보내지 못한 질문의 파일
+            if (files) {
+              const i = document.querySelector('input.moai-composer__file-input');
+              if (!i) return 'unattached';
+              window.__askAllFiles = { run, at: now }; i.click(); return 'attaching';
+            }
+          } else if (has < files) return now - a.at < 10000 ? 'attaching' : 'unattached';
           Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, text);
           t.dispatchEvent(new Event('input', { bubbles: true }));
           window.__askAllNext = { run, mine, clicked: false };
@@ -201,6 +220,7 @@ final class Daum: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate
         return await a.beginSheetModal(for: window) == .alertFirstButtonReturn
     }
     func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        if !giving.isEmpty, f.isMainFrame, f.securityOrigin.host == Self.home.host { completionHandler(giving); return }
         let o = NSOpenPanel(); o.allowsMultipleSelection = p.allowsMultipleSelection; o.canChooseDirectories = p.allowsDirectories
         o.begin { completionHandler($0 == .OK ? o.urls : nil) }
     }

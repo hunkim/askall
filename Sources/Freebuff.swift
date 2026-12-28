@@ -14,15 +14,15 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     @Published private(set) var asked = false
     @Published private(set) var talk = FreebuffChat.Talk()          // 저장된 대화에서 읽은 질문과 답
     @Published private(set) var sent: Sent?                         // 보냈지만 아직 대화에 적히지 않은 질문
-    @Published private(set) var queue: [String] = []
-    @Published private var unsent: String?                          // 보내기 전에 중지한 질문. 다음 질문이 나갈 때까지 보여 준다
+    @Published private(set) var queue: [Ask] = []
+    @Published private var unsent: Ask?                          // 보내기 전에 중지한 질문. 다음 질문이 나갈 때까지 보여 준다
     @Published private(set) var ads: [Ad] = []
     @Published private(set) var shown = false                       // 터미널이 앞에 나와 있다
     @Published private(set) var installer: String?                  // freebuff가 없을 때 설치할 명령. npm도 없으면 nil
     @Published private(set) var agreed = known                      // freebuff는 묻지 않고 명령을 실행한다. 처음 한 번은 그것을 알리고 사용자가 켠다
     var left: () -> Void = {}                                       // 터미널이 들어가 글자를 칠 곳이 없어졌다
 
-    struct Sent: Equatable { let question: String; var status = thinking, failed = false }
+    struct Sent: Equatable { let question: String, given: [URL]; var status = thinking, failed = false }
     nonisolated private static let thinking = "생각하는 중…"
     private static let notSent = "보내지 않았습니다"
 
@@ -50,6 +50,7 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
         view = WKWebView(frame: .zero, configuration: c)
         super.init()
         view.navigationDelegate = self
+        view.unregisterDraggedTypes()          // 놓은 파일은 앱의 입력창이 받는다
         view.configuration.userContentController.add(Relay(self), name: "tty")
     }
 
@@ -107,9 +108,9 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     // MARK: 질문
 
     /// 입력을 받을 수 있을 때 차례로 보낸다. 로그인 전이면 로그인한 뒤에 나가고, 꺼져 있으면 켜서 보낸다.
-    func ask(_ text: String) {
+    func ask(_ text: String, files: [URL] = []) {
         guard state != .missing else { return }
-        asked = true; opened = false; queue.append(text); front()
+        asked = true; opened = false; queue.append(Ask(text, files)); front()
         if stuck { stuck = false; if state == .other { pty?.write(Self.interrupt) } }        // 남은 글을 지워 다음 질문을 막지 않게 한다
         if agreed { start() }
         pump()
@@ -168,8 +169,8 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
         refreshNote()
         guard state == .ready, !sending, !clearing, closing == nil, !queue.isEmpty, !unsettled || Date().timeIntervalSince(finished) > 1.5 else { return }
         sending = true
-        let asked = queue.removeFirst(), q = Self.asQuestion(asked), id = run, p = pty
-        sent = Sent(question: asked); began = Date(); halted = false; renewed = false
+        let asked = queue.removeFirst(), files = Attach.give(asked.files, to: .freebuff), q = Self.asQuestion(asked.text, files.map(Attach.path)), id = run, p = pty
+        sent = Sent(question: asked.text, given: files); began = Date(); halted = false; renewed = false
         refreshNote(); follow()
         Task {
             pty?.write("\u{1b}[200~" + q + "\u{1b}[201~")
@@ -195,13 +196,13 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
 
     /// freebuff는 !로 시작하는 글을 셸 명령으로, /로 시작하거나 exit 같은 한 단어를 자기 명령으로 실행한다. 질문은 언제나 질문으로 들어가게 한다.
     /// 끝의 빈칸은 @ 추천 목록이 Enter를 가로채지 않게 한다. freebuff가 보낼 때 지운다.
-    nonisolated static func asQuestion(_ q: String) -> String {
+    nonisolated static func asQuestion(_ q: String, _ files: [String] = []) -> String {
         // U+FEFF는 freebuff가 빈칸으로 보고 지운다. 그대로 두면 그 뒤에 숨은 !를 놓친다
         let kept = q.unicodeScalars.filter { $0 == "\n" || $0 == "\t" || !($0.value < 32 || (0x7f...0x9f).contains($0.value) || $0.value == 0xFEFF) }
         let s = String(String.UnicodeScalarView(kept)).trimmingCharacters(in: .whitespacesAndNewlines)
         let first = s.unicodeScalars.first { ![.control, .format, .spaceSeparator, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) }
         let command = first == "!" || first == "/" || s.range(of: "^[A-Za-z-]+$", options: .regularExpression) != nil
-        return (command ? mark : "") + s + " "
+        return Attach.listed((command ? mark : "") + s, files) + " "          // 따옴표 안에 적힌 그림의 위치는 freebuff가 알아보고 모델에 보여 준다
     }
     nonisolated private static let mark = "질문: "
     /// 저장된 질문에서 앱이 붙인 말을 뗀다
@@ -225,14 +226,14 @@ final class Freebuff: NSObject, ObservableObject, WKScriptMessageHandler, WKNavi
     var turns: [AgentEngine.Turn] {
         var t = talk.turns
         for i in t.indices { if let e = extra[t[i].id] { t[i].elapsed = e.elapsed; t[i].files = e.files } }
-        if let sent { t.append(.init(id: "sent", question: sent.question, status: state == .taken && busy ? "" : sent.status, failed: sent.failed)) }
-        else if early, let q = queue.first { t.append(.init(id: "sent", question: q, status: Self.thinking)) }
-        else if let unsent { t.append(.init(id: "sent", question: unsent, status: Self.notSent)) }
+        if let sent { t.append(.init(id: "sent", question: sent.question, given: sent.given, status: state == .taken && busy ? "" : sent.status, failed: sent.failed)) }
+        else if early, let q = queue.first { t.append(.init(id: "sent", question: q.text, given: q.files, status: Self.thinking)) }
+        else if let unsent { t.append(.init(id: "sent", question: unsent.text, given: unsent.files, status: Self.notSent)) }
         else if busy, let i = t.indices.last { t[i].status = t[i].tools.contains { $0.status == "in_progress" } ? "도구 사용 중…" : Self.thinking }
         return t
     }
     /// 앞 답이 끝나거나 로그인하기를 기다리는 질문
-    var waiting: [String] { sent == nil && early ? Array(queue.dropFirst()) : queue }
+    var waiting: [Ask] { sent == nil && early ? Array(queue.dropFirst()) : queue }
     private var early: Bool { state != .login && state != .running && !sending }          // 켜지는 중이라 곧 보낼 질문이다
     var busy: Bool { state == .running || sent?.status == Self.thinking || (sent == nil && early && !queue.isEmpty) }
     func drop(_ i: Int) { let at = i + queue.count - waiting.count; if queue.indices.contains(at) { queue.remove(at: at); refreshNote() } }

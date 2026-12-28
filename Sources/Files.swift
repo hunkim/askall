@@ -45,10 +45,13 @@ enum MadeFiles {
         await Task.detached(priority: .userInitiated) { mentioned(in: text, since: since, workDir: workDir) }.value
     }
     static func mentioned(in text: String, since: Date, workDir: URL) -> [URL] {
+        let given = workDir.standardizedFileURL.appendingPathComponent(Attach.box).path + "/"
         var found: [URL] = []
         func add(_ u: URL) {
             let u = u.standardizedFileURL
-            if found.count < 8, !found.contains(u), isFile(u) { found.append(u) }
+            guard found.count < 8, !found.contains(u), isFile(u) else { return }
+            if u.path.hasPrefix(given), let at = try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, at < since.addingTimeInterval(-1) { return }          // 질문에 붙인 파일 그대로다
+            found.append(u)
         }
         for line in text.components(separatedBy: "\n") { paths(in: line).forEach(add) }
         let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey], said = Said(text), end = Date().addingTimeInterval(5)

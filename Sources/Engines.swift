@@ -19,13 +19,14 @@ final class AgentEngine: ObservableObject {
     /// 질문 하나와 그 답
     struct Turn: Identifiable, Equatable {
         var id = UUID().uuidString
-        var question = "", answer = "", tools: [Tool] = [], files: [URL] = [], status = "", failed = false, elapsed: Double?
+        var question = "", given: [URL] = [], answer = "", tools: [Tool] = [], files: [URL] = [], status = "", failed = false, elapsed: Double?          // given: 질문에 붙인 파일
     }
 
     let kind: Kind
     @Published var history: [Turn] = []
     @Published var question = ""
-    @Published var queued: [String] = []   // 답하는 중에 이어서 물은 것. 앞 답이 끝나면 차례로 보낸다
+    @Published private(set) var given: [URL] = []      // 질문에 붙인 파일. 작업 폴더에 있는 사본이다
+    @Published var queued: [Ask] = []   // 답하는 중에 이어서 물은 것. 앞 답이 끝나면 차례로 보낸다
     @Published var answer = ""             // 화면에 보이는 답. 받는 중에는 text를 모아서 옮긴다
     @Published var status = ""
     @Published var phase = Phase.idle
@@ -105,14 +106,14 @@ final class AgentEngine: ObservableObject {
     // MARK: 질문
 
     /// 지금 대화에 이어서 묻는다. 답하는 중이면 줄을 세운다. fresh면 새 대화로 시작한다.
-    func ask(_ q: String, fresh: Bool = false) {
+    func ask(_ q: String, files attached: [URL] = [], fresh: Bool = false) {
         guard !missing else { return }
         if fresh { newChat() }
-        if phase == .running || settling || signingIn { queued.append(q); return }
+        if phase == .running || settling || signingIn { queued.append(Ask(q, attached)); return }
         stop()
-        if !question.isEmpty { history.append(Turn(question: question, answer: answer, tools: tools, files: files, status: status, failed: phase == .failed, elapsed: elapsed)) }
+        if !question.isEmpty { history.append(Turn(question: question, given: given, answer: answer, tools: tools, files: files, status: status, failed: phase == .failed, elapsed: elapsed)) }
         let id = runID, started = Date()
-        question = q; text = ""; answer = ""; tools = []; files = []; status = "생각하는 중…"; elapsed = nil; breakBeforeText = false; accepting = false; forgot = false; tired = false; needsModel = nil
+        question = q; given = Attach.give(attached, to: kind == .solar ? .solar : .hermes); text = ""; answer = ""; tools = []; files = []; status = "생각하는 중…"; elapsed = nil; breakBeforeText = false; accepting = false; forgot = false; tired = false; needsModel = nil
         phase = .running
         Task {
             do { if kind == .solar { try await askSolar(q, id: id, started: started) } else { try await askHermes(q, id: id, started: started) } }
@@ -129,7 +130,7 @@ final class AgentEngine: ObservableObject {
     static func lacksModel(_ message: String) -> Bool { message.range(of: "not connected to any AI provider|No (LLM|inference) provider configured", options: .regularExpression) != nil }
 
     /// 답하지 못한 질문을 다시 보낸다
-    func retry() { if phase != .running, !question.isEmpty { let q = question; question = ""; ask(q) } }
+    func retry() { if phase != .running, !question.isEmpty { let q = question; question = ""; ask(q, files: given) } }
 
     /// 받은 답을 화면으로 옮긴다. 글자가 올 때마다 그리면 긴 답에서 느려지므로 모아서 옮기고, 길수록 뜸하게 옮긴다.
     private func show() {
@@ -142,13 +143,13 @@ final class AgentEngine: ObservableObject {
         }
     }
 
-    private func askNext() { if !queued.isEmpty { ask(queued.removeFirst()) } }
+    private func askNext() { if !queued.isEmpty { let a = queued.removeFirst(); ask(a.text, files: a.files) } }
 
     func newChat() {
         queued = []
         stop()
         closeSession()
-        history = []; question = ""; text = ""; answer = ""; tools = []; files = []; status = ""; elapsed = nil; phase = .idle
+        history = []; question = ""; given = []; text = ""; answer = ""; tools = []; files = []; status = ""; elapsed = nil; phase = .idle
         needsLogin = false; tired = false; needsModel = nil
         readModel()
     }
@@ -174,10 +175,13 @@ final class AgentEngine: ObservableObject {
             session = s; sessionOn = launched
             model = (new["models"] as? [String: Any])?["currentModelId"] as? String ?? model
         }
+        let attached = given, shown = await Task.detached(priority: .userInitiated) { attached.compactMap { Attach.picture($0) } }.value
+        guard id == runID else { return }
         accepting = true; prompting += 1
         defer { prompting -= 1 }
-        func prompt(_ t: String) async throws -> String { try await h.call("session/prompt", ["sessionId": session!, "prompt": [["type": "text", "text": t]]])["stopReason"] as? String ?? "" }
-        var reason = try await prompt(q)
+        func prompt(_ t: String, _ more: [[String: Any]] = []) async throws -> String { try await h.call("session/prompt", ["sessionId": session!, "prompt": [["type": "text", "text": t]] + more])["stopReason"] as? String ?? "" }
+        // 그림은 모델에 바로 보이고, 다른 파일은 위치를 알려 주어 Hermes가 읽게 한다
+        var reason = try await prompt(Attach.listed(q, attached.map(\.path)), shown.map { ["type": "image", "data": $0.data.base64EncodedString(), "mimeType": $0.type] })
         if id == runID, tired { accepting = true; status = "지금까지 한 일을 정리하는 중…"; reason = try await prompt(Self.wrapUp) }
         guard id == runID else { return }
         if reason == "refusal", text.isEmpty { session = nil }       // Hermes가 모르는 대화다. 다음 질문은 새로 시작한다
@@ -261,7 +265,7 @@ final class AgentEngine: ObservableObject {
             session = made.id; model = made.model ?? model; lastSeq = 0
         }
         let s = session!
-        do { return (s, try await server.ask(q, session: s, after: lastSeq) { id == self.runID }) }
+        do { return (s, try await server.ask(q, files: given.map(Attach.path), session: s, after: lastSeq) { id == self.runID }) }
         catch let e as Failure where e.code == 404 || e.code == 409 { session = nil; throw Failure(message: SolarServer.closed) }
     }
 

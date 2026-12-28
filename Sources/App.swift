@@ -6,6 +6,7 @@ import SwiftUI
 final class Draft: ObservableObject {
     @Published var text = ""
     @Published private(set) var focusCount = 0          // 늘리면 입력창에 커서를 둔다
+    let basket = Basket()
     /// 적던 글은 지우지 않고 뒤에 붙인다
     func add(_ s: String) { text += (text.isEmpty ? "" : "\n") + s; focus() }
     func focus() { focusCount += 1 }
@@ -16,6 +17,7 @@ final class Draft: ObservableObject {
 final class AskModel: ObservableObject {
     let solar = AgentEngine(.solar), hermes = AgentEngine(.hermes), daum = Daum(), freebuff = Freebuff()
     @Published var draft = ""
+    let basket = Basket()
     let drafts = Service.allCases.map { _ in Draft() }          // 한 곳에만 묻는 입력창
     @Published var focusCount = 0          // 늘리면 입력창에 커서를 둔다
     @Published var split: [Int: [CGFloat]] = [4: [0.25, 0.25, 0.25, 0.25], 2: [0.5, 0.5]]      // 한 줄에 놓인 칸 수마다 칸들이 나눠 갖는 비율
@@ -63,10 +65,10 @@ final class AskModel: ObservableObject {
     /// 네 곳 모두에 묻는다. 대화가 있으면 이어서 묻는다.
     func send() {
         let q = Self.clean(draft)
-        guard !q.isEmpty else { return }
-        draft = ""; ask(q)
+        guard !q.isEmpty, basket.busy == 0 else { return }
+        draft = ""; ask(q, files: basket.take())
     }
-    func ask(_ q: String) { solar.ask(q); hermes.ask(q); daum.ask(q); freebuff.ask(q) }
+    func ask(_ q: String, files: [URL] = []) { solar.ask(q, files: files); hermes.ask(q, files: files); daum.ask(q, files: files); freebuff.ask(q, files: files) }
     /// Control+Enter나 붙여 넣은 글에 든 특수한 줄바꿈 문자를 보통 줄바꿈으로 바꾼다
     static func clean(_ s: String) -> String {
         s.replacingOccurrences(of: "[\u{2028}\u{2029}\u{85}\u{0b}\u{0c}]|\r\n?", with: "\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -145,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if step == .closing { return .terminateLater }
         step = .closing
         for w in s.windows where w is NSPanel || !updater.installing { w.orderOut(nil) }          // 업데이트하는 동안에는 어디까지 했는지 보이게 창을 둔다
-        Task { await model.close(); await updater.finish(); step = .closed; s.reply(toApplicationShouldTerminate: true) }
+        Task { await model.close(); Attach.clear(); await updater.finish(); step = .closed; s.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }
 }

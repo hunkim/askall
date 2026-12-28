@@ -1,8 +1,9 @@
 // 자동 시험. 진짜 프로그램 대신 Tests/fake의 흉내 프로그램을 쓰므로 로그인도 인터넷도 필요 없다.
-// Tests/run.sh가 부분마다 한 프로세스씩 나란히 돌린다: --check unit|hermes|solar|freebuff|freebuff-view|freebuff-front|freebuff-blocked|freebuff-released|daum|daum-login|daum-blocked|install|app|rest|buddy
+// Tests/run.sh가 부분마다 한 프로세스씩 나란히 돌린다: --check unit|files|daum-files|hermes|solar|freebuff|freebuff-view|freebuff-front|freebuff-blocked|freebuff-released|daum|daum-login|daum-blocked|install|app|rest|buddy
 // update만은 개발자 서명이 있어야 해서 Tests/update.sh가 따로 돌린다.
 import JavaScriptCore
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 @MainActor
@@ -12,7 +13,8 @@ enum Checks {
 
     static func run(_ part: String, _ window: NSWindow) async -> Int32 {
         switch part {
-        case "unit": await unit()
+        case "unit": await unit(); await attach()
+        case "attach": await attach()
         case "hermes": await agent(AgentEngine(.hermes)); await hermes()
         case "solar": await agent(AgentEngine(.solar)); await solar()
         case "freebuff": await freebuff()
@@ -21,6 +23,8 @@ enum Checks {
         case "freebuff-blocked": await freebuffBlocked()
         case "freebuff-released": await freebuffReleased()
         case "daum": await daum(window); await daumNew(window)
+        case "daum-files": await daumFiles(window)
+        case "files": await files(window)
         case "daum-login": await daumLogin(window)
         case "daum-blocked": await daumBlocked(window)
         case "install": await install(window)
@@ -134,7 +138,7 @@ enum Checks {
             check("Freebuff에 넣을 글: \(q.debugDescription)", Freebuff.asQuestion(q) == want, Freebuff.asQuestion(q).debugDescription)
         }
         // freebuff는 자바스크립트의 trim()으로 앞뒤를 지운 글이 !나 /로 시작하는지, 명령 한 단어인지를 본다. 어떤 글자를 끼워도 그렇게 보이지 않는다
-        let odd = (0...0x2FFFF).compactMap(Unicode.Scalar.init).flatMap { ["\n\($0)\n!ls", "\($0)/new", "\($0)exit\($0)"] }.map(Freebuff.asQuestion)
+        let odd = (0...0x2FFFF).compactMap(Unicode.Scalar.init).flatMap { ["\n\($0)\n!ls", "\($0)/new", "\($0)exit\($0)"] }.map { Freebuff.asQuestion($0) }
         let js = JSContext()!; js.setObject(odd, forKeyedSubscript: "a" as NSString)
         let through = js.evaluateScript("a.map(s => s.trim()).filter(s => /^[!\\/]/.test(s) || /^(exit|quit|logout|new|help)$/i.test(s))")?.toArray() as? [String]
         check("어떤 글자로도 질문이 freebuff의 명령이 되지 않는다", through == [], through.map { ($0.count, $0.prefix(3)) } as Any)
@@ -277,6 +281,111 @@ enum Checks {
         check("긴 질문과 하는 중인 일을 읽는다", u?.turns.last?.question == long && u?.done == false && u?.turns.last?.tools.map(\.status) == ["in_progress"], (u?.turns.last?.question.count as Any, u?.done as Any))
         check("쓰는 중이라 덜 적힌 파일은 다음에 읽는다", read("[{\"id\":\"u1\",\"vari") == nil && read("") == nil && read("[]")?.turns.isEmpty == true)
         check("앱이 붙인 말만 뗀다", ["질문: !ls", "질문: exit", "질문: 무엇인가요?", "그냥 질문"].map(Freebuff.asAsked) == ["!ls", "exit", "질문: 무엇인가요?", "그냥 질문"], ["질문: !ls", "질문: exit", "질문: 무엇인가요?", "그냥 질문"].map(Freebuff.asAsked))
+    }
+
+    // MARK: 붙인 파일
+
+    /// 시험에 쓸 파일을 만든다
+    private static func file(_ name: String, _ data: Data = Data("내용".utf8)) -> URL {
+        let d = dir.appendingPathComponent("원본"); try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        let u = d.appendingPathComponent(name); try? data.write(to: u); return u
+    }
+    private static func picture(_ side: Int, _ kind: NSBitmapImageRep.FileType = .png, noisy: Bool = false) -> Data {
+        let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: side * 3, bitsPerPixel: 24)!
+        if noisy, let p = r.bitmapData { arc4random_buf(p, side * side * 3) }
+        return r.representation(using: kind, properties: [:])!
+    }
+    private static func text(_ u: URL) -> String { (try? String(contentsOf: u, encoding: .utf8)) ?? "없음" }
+
+    private static func attach() async {
+        check("이름에서 경로를 헷갈리게 하는 글자를 뺀다", ["a\"b`c'.txt", "../../x\n.md", "-rf.txt", "\u{1112}\u{1161}\u{11ab}.pdf", "...", "@집.png"].map(Attach.clean) == ["a_b_c_.txt", "_.._x_.md", "rf.txt", "한.pdf", "파일", "_집.png"],
+              ["a\"b`c'.txt", "../../x\n.md", "-rf.txt", "\u{1112}\u{1161}\u{11ab}.pdf", "...", "@집.png"].map(Attach.clean))
+        let one = file("보고서 1.txt"), b = Basket()
+        b.add([one, dir.appendingPathComponent("원본"), one]); await until(5) { b.busy == 0 }
+        check("파일을 붙이고, 폴더는 까닭을 알린다", b.files.map(\.lastPathComponent) == ["보고서 1.txt", "보고서 1.txt"] && Set(b.files).count == 2 && b.problem.contains("폴더"), (b.files, b.problem))
+        b.add(Array(repeating: one, count: 11)); await until(5) { b.busy == 0 }
+        check("열 개까지 붙인다", b.files.count == 10 && b.problem.contains("10개"), (b.files.count, b.problem))
+        let kept = b.take(); check("보내면 비운다", kept.count == 10 && b.files.isEmpty && b.problem.isEmpty)
+        try? Data("바뀜".utf8).write(to: one)
+        let given = Attach.give([kept[0]], to: .solar), again = Attach.give(given, to: .solar), other = Attach.give([kept[0]], to: .hermes)
+        check("붙인 뒤에 원본이 바뀌어도 붙인 때의 내용이다", text(given[0]) == "내용", text(given[0]))
+        try? Data("고침".utf8).write(to: given[0])
+        check("한 프로그램이 고쳐도 원본과 다른 프로그램의 것은 그대로다", text(one) == "바뀜" && text(other[0]) == "내용" && text(kept[0]) == "내용", (text(one), text(other[0]), text(kept[0])))
+        check("다시 물으면 준 사본을 그대로 쓴다", again == given && given[0].path.hasPrefix(WorkDir.of(.solar).path + "/attachments/"), (given, again))
+        let p = [Attach.path(given[0])], q = Attach.listed("이거\n봐 줘", p)
+        check("질문에 적은 파일을 다시 뗀다", Attach.split(q).text == "이거\n봐 줘" && Attach.split(q).paths == p && Attach.split("첨부한 파일: 없음").paths.isEmpty && Attach.split("글\n\n첨부한 파일:\n- 내가 쓴 목록").text.hasSuffix("목록"), Attach.split(q))
+        let start = Date(), h = other[0].path
+        check("붙인 파일은 답이 만든 파일로 보이지 않는다", MadeFiles.mentioned(in: "\(h) 를 읽었습니다", since: start, workDir: WorkDir.of(.hermes)).isEmpty)
+        try? Data("새로 고침".utf8).write(to: other[0])
+        check("프로그램이 사본을 고치면 보인다", MadeFiles.mentioned(in: "보고서 1.txt를 고쳤습니다", since: start, workDir: WorkDir.of(.hermes)).map(\.lastPathComponent) == ["보고서 1.txt"])
+        let small = file("작은.png", picture(40)), big = file("큰.png", picture(1400, noisy: true)), odd = file("옛.bmp", picture(40, .bmp)), fake = file("가짜.png")
+        let shown = [small, big, odd, fake, one].map { Attach.picture($0) }
+        check("큰 그림과 드문 형식은 JPEG로 줄인다", shown[0]?.type == "image/png" && shown[1]?.type == "image/jpeg" && shown[2]?.type == "image/jpeg" && shown[4] == nil, shown.map { $0.map { ($0.type, $0.data.count) } as Any })
+        let tie = Attach.forDaum(["a.pdf", "b.txt", "c.PNG", "d.zip", "e.hwp", "f.docx", "g.csv", "h.pdf"].map { file($0) })
+        check("Daum에는 받는 종류만 다섯 개까지", tie.ok.map(\.lastPathComponent) == ["a.pdf", "c.PNG", "e.hwp", "f.docx", "g.csv"] && Attach.names(tie.left) == "b.txt 등 3개", (tie.ok, tie.left))
+        let board = NSPasteboard(name: .init("askall-test-\(getpid())")); defer { board.releaseGlobally() }
+        board.clearContents(); board.setData(picture(20), forType: .png); let shot = Attach.pasted(board)
+        board.clearContents(); board.setData(picture(20), forType: .png); board.setString("글", forType: .string); let words = Attach.pasted(board)
+        board.clearContents(); board.writeObjects([one as NSURL, small as NSURL]); let two = Attach.pasted(board)
+        check("⌘V: 그림과 파일은 붙이고 글은 글로 둔다", shot.map(\.lastPathComponent) == ["붙여넣은 그림.png"] && words.isEmpty && two.map(\.lastPathComponent) == ["보고서 1.txt", "작은.png"], (shot, words, two))
+    }
+
+    private static func daumFiles(_ window: NSWindow) async {
+        let d = await open(window), pdf = file("가 나.pdf"), png = file("그림.png", picture(10)), n = (try? Data(contentsOf: png).count) ?? 0
+        d.ask("둘 봐 줘", files: [pdf, file("메모.txt"), png])
+        check("파일을 붙여 묻는다", await settle("질문 둘 봐 줘 [가 나.pdf 6] [그림.png \(n)] | 답 답: 둘 봐 줘"), seen)
+        check("받지 않는 파일은 알린다", d.left == "메모.txt", d.left); await until(5) { !d.working }
+        d.ask("그냥"); check("다음 질문에는 파일이 없다", await settle("질문 둘 봐 줘 [가 나.pdf 6] [그림.png \(n)] | 답 답: 둘 봐 줘 | 질문 그냥 | 답 답: 그냥") && d.left.isEmpty, (seen, d.left)); await until(5) { !d.working }
+        d.newChat(); await wait(1); d.ask("천천히", files: [pdf]); let up = await until(6) { d.note == "파일 올리는 중" }; d.stop(); await wait(4); seen = await talk()
+        check("올리는 중에 중지하면 보내지 않는다", seen.isEmpty && up && !d.working, (up, seen, d.note))
+        d.ask("못 올릴 것", files: [pdf]); await until(12) { d.note == "못 보냄" }
+        check("올리지 못하면 알리고 Daum의 입력창을 보인다", await page("getComputedStyle(document.querySelector('form')).display") != "none" && d.note == "못 보냄", d.note)
+        d.ask("다시"); check("못 보낸 질문의 파일은 따라가지 않는다", await settle("질문 다시 | 답 답: 다시"), seen)
+        _ = await page("document.querySelector('input').remove(); '1'"); await until(5) { !d.working }; d.ask("파일", files: [pdf]); await until(8) { d.note == "파일을 못 붙임" }
+        check("Daum이 파일을 받지 않으면 알린다", d.note == "파일을 못 붙임", d.note)
+    }
+
+    /// 창의 입력창에서 네 곳까지
+    private static func files(_ window: NSWindow) async {
+        flag("login", true)
+        let m = AskModel(); window.setContentSize(NSSize(width: 1332, height: 712)); window.contentView = NSHostingView(rootView: ContentView(model: m, updater: Updater { false }))
+        await until(12) { m.freebuff.state == .ready }; await wait(0.5)
+        let pdf = file("견적 1.pdf"), png = file("도표.png", picture(30))
+        m.basket.add([pdf, png]); await until(5) { m.basket.files.count == 2 }; await wait(0.3)
+        m.draft = "비교해 줘"; m.send()
+        check("보내면 붙인 것을 비운다", m.basket.files.isEmpty && m.draft.isEmpty)
+        await until(20) { m.solar.phase == .done && m.hermes.phase == .done && m.freebuff.turns.last?.elapsed != nil && !m.daum.working }
+        let s = log("solar").last, h = log("hermes").last { $0["q"] != nil }, f = log("freebuff").last { $0["q"] != nil }, refs = s?["refs"] as? [String] ?? []
+        check("SolarWorks에 작업 폴더에서 본 위치를 준다", s?["q"] as? String == "비교해 줘" && refs.map { ($0 as NSString).lastPathComponent } == ["견적 1.pdf", "도표.png"] && refs.allSatisfy { FileManager.default.fileExists(atPath: WorkDir.of(.solar).appendingPathComponent($0).path) }, s ?? [:])
+        let said = h?["q"] as? String ?? "", images = h?["images"] as? [[Any]] ?? []
+        check("Hermes에 위치와 그림을 준다", said.hasPrefix("비교해 줘\n\n첨부한 파일:") && said.contains(WorkDir.of(.hermes).path + "/attachments/") && images.count == 1 && images[0][0] as? String == "image/png", h ?? [:])
+        let typed = Attach.split(f?["q"] as? String ?? "")
+        check("Freebuff에 작업 폴더에서 본 위치를 준다", typed.text == "비교해 줘" && typed.paths.count == 2 && typed.paths.allSatisfy { FileManager.default.fileExists(atPath: WorkDir.of(.freebuff).appendingPathComponent($0).path) }, f ?? [:])
+        let page = (try? await m.daum.web.evaluateJavaScript("[...document.querySelectorAll('.aio-chat-msg--user')].map(e => e.textContent).join()")) as? String ?? ""
+        check("Daum에 붙인다", page.hasPrefix("비교해 줘 [견적 1.pdf 6] [도표.png"), page)
+        let names = [m.solar.given, m.hermes.given, m.freebuff.turns.last?.given ?? []].map { $0.map(\.lastPathComponent) }, asked = [m.solar.question, m.hermes.question, m.freebuff.turns.last?.question ?? ""]
+        check("화면의 질문에는 파일이 따로 보인다", names == Array(repeating: ["견적 1.pdf", "도표.png"], count: 3) && asked == Array(repeating: "비교해 줘", count: 3), (names, asked))
+        check("답이 만든 파일로 보이지 않는다", m.solar.files.isEmpty && m.hermes.files.isEmpty && m.freebuff.turns.last?.files.isEmpty == true, (m.solar.files, m.hermes.files))
+        m.hermes.ask("그냥"); await until(8) { m.hermes.question == "그냥" && m.hermes.phase == .done }
+        check("다음 질문에는 파일이 없다", m.hermes.given.isEmpty && m.hermes.history.last?.given.count == 2 && log("hermes").last { $0["q"] != nil }?["q"] as? String == "그냥", m.hermes.given)
+        m.hermes.ask("오래", files: []); m.hermes.ask("줄 선 것", files: [pdf]); check("줄 선 질문이 파일을 지닌다", m.hermes.queued.last == Ask("줄 선 것", [pdf]), m.hermes.queued)
+        // 끌어 놓기. 창에 끌기를 직접 준다
+        let root = window.contentView!, h2 = root.bounds.height
+        func spot(_ v: NSView?) -> NSPoint { v.map { $0.convert(NSPoint(x: $0.bounds.midX, y: $0.bounds.midY), to: nil) } ?? .zero }
+        func filesAt() -> [Int] { [m.basket.files.count] + m.drafts.map(\.basket.files.count) }
+        let places: [(String, NSPoint, [Int])] = [("Hermes의 입력창", spot(Stress.find(root, "Hermes에만")), [0, 0, 1, 0, 0]), ("Daum의 입력창", spot(Stress.find(root, "Daum AI에만")), [0, 0, 0, 1, 0]),
+            ("맨 아래 입력창", spot(Stress.find(root)), [1, 0, 0, 0, 0]), ("Daum의 웹 화면", spot(m.daum.web), [1, 0, 0, 0, 0]), ("SolarWorks의 답", NSPoint(x: 150, y: h2 / 2), [1, 0, 0, 0, 0])]
+        for (name, p, want) in places {
+            let took = Drag.drop([pdf], at: p, on: window); await until(3) { filesAt() == want }
+            check("끌어 놓기: \(name)", took && filesAt() == want, (took, p, filesAt())); _ = m.basket.take(); m.drafts.forEach { _ = $0.basket.take() }
+        }
+        // 글을 쓰고 있는 입력창에 놓아도 경로가 글로 들어가지 않는다
+        if let f = Stress.find(root, "Hermes에만") { window.makeFirstResponder(f); await wait(0.4); let took = Drag.drop([pdf], at: spot(f), on: window); await until(3) { filesAt()[2] == 1 }
+            check("끌어 놓기: 글을 쓰던 입력창", took && filesAt() == [0, 0, 1, 0, 0] && m.drafts[1].text.isEmpty, (took, filesAt(), m.drafts[1].text)); _ = m.drafts[1].basket.take() }
+        // 둥둥이의 입력창에는 파일을 붙이는 단추가 없다
+        let plus = Draft(); let w = stage(NSHostingView(rootView: AskField(hint: "", text: .constant(""), running: false, focusCount: 0, basket: plus.basket, attaches: false, send: {}, stop: {})), 420, 80), with = stage(NSHostingView(rootView: AskField(hint: "", text: .constant(""), running: false, focusCount: 0, basket: plus.basket, send: {}, stop: {})), 420, 80)
+        await wait(0.5); check("둥둥이의 입력창에는 첨부 단추가 없다", buttons(with).count == buttons(w).count + 1, (buttons(w), buttons(with))); w.close(); with.close()
+        await m.close()
     }
 
     // MARK: SolarWorks와 Hermes
@@ -939,5 +1048,32 @@ enum Checks {
         let late = made("good"); await late.check(); check("바꾼 뒤에는 새로 받을 것이 없다", late.state == .none && late.problem.isEmpty, (late.state, late.problem))
         try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: app.deletingLastPathComponent().path); let fixed = made("newer"); await fixed.check()
         check("바꿀 수 없는 자리에 있으면 새 버전이 나왔다고만 알린다", fixed.state == .manual("0.9.9") && fixed.staged == nil, fixed.state); try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: app.deletingLastPathComponent().path)
+    }
+}
+
+/// 마우스로 파일을 끌어 온 것처럼 창에 알린다. AppKit처럼 그 자리에서 가장 앞에 있는, 그 종류를 받겠다고 한 화면에 준다.
+@MainActor
+private final class Drag: NSObject, @preconcurrency NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard, draggingLocation: NSPoint, draggingDestinationWindow: NSWindow?
+    init(_ b: NSPasteboard, _ p: NSPoint, _ w: NSWindow) { draggingPasteboard = b; draggingLocation = p; draggingDestinationWindow = w }
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    let draggingSequenceNumber = Int.random(in: 1...1_000_000)
+    var draggingFormation = NSDraggingFormation.default, animatesToDestination = false, numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func slideDraggedImage(to p: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for v: NSView?, classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+
+    static func drop(_ files: [URL], at p: NSPoint, on w: NSWindow) -> Bool {
+        let b = NSPasteboard(name: .init("askall-drag-\(getpid())")); b.clearContents(); b.writeObjects(files as [NSURL])
+        let kinds = Set(b.types ?? []), d = Drag(b, p, w)
+        func all(_ v: NSView) -> [NSView] { v.isHidden ? [] : v.subviews.reversed().flatMap(all) + [v] }
+        guard let root = w.contentView, let v = all(root).first(where: { v in v.registeredDraggedTypes.contains { t in kinds.contains(t) || kinds.contains { UTType($0.rawValue)?.conforms(to: UTType(t.rawValue) ?? .appleArchive) == true } } && v.convert(v.bounds, to: nil).contains(p) }) else { return false }
+        guard v.draggingEntered(d) != [] else { print("      받지 않음: \(type(of: v))"); return false }
+        _ = v.draggingUpdated(d); guard v.prepareForDragOperation(d) else { return false }
+        let ok = v.performDragOperation(d); v.concludeDragOperation(d); return ok
     }
 }

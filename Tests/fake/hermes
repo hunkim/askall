@@ -8,9 +8,9 @@ log('hermes', start=os.getpid(), path=os.environ.get('PATH', '')[:40])
 
 def update(s, kind, **k): rpc.send(method='session/update', params=dict(sessionId=s, update=dict(sessionUpdate=kind, **k)))
 def say(s, t): update(s, 'agent_message_chunk', content=dict(type='text', text=t))
-def prompt(i, s, text):
+def prompt(i, s, text, more=()):
     past = saved.setdefault(s, []); stop = cancel[s] = threading.Event()
-    log('hermes', q=text, session=s)
+    log('hermes', q=text, session=s, images=[[b['mimeType'], len(b['data'])] for b in more if b['type'] == 'image'], cwd=os.getcwd())
     if text == '먹통': return                                        # 중지에도 답하지 않는다
     if text == '죽기': say(s, '쓰다가'); time.sleep(.2); print('Traceback…\nImportError: 없는 모듈', file=sys.stderr, flush=True); os._exit(3)
     if text == '멈춤':
@@ -51,7 +51,7 @@ def handle(method, i, p):
         s = p['sessionId']
         if s not in saved or flag('forget'): return rpc.send(id=i, result={})        # 진짜 Hermes는 모르는 대화에 빈 답을 준다
         say(s, '지난 답을 다시 보냄'); rpc.send(id=i, result=dict(models={}))        # 진짜처럼 지난 글을 되풀이한다
-    elif method == 'session/prompt': threading.Thread(target=prompt, args=(i, p['sessionId'], p['prompt'][0]['text']), daemon=True).start()
+    elif method == 'session/prompt': threading.Thread(target=prompt, args=(i, p['sessionId'], p['prompt'][0]['text'], p['prompt'][1:]), daemon=True).start()
     elif method == 'session/cancel':
         if p['sessionId'] in cancel: cancel[p['sessionId']].set()
     elif i is not None: rpc.send(id=i, result={})

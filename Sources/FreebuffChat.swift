@@ -44,7 +44,8 @@ enum FreebuffChat {
             if m["variant"] as? String == "user" {
                 if !talk.done, let i = talk.turns.indices.last, talk.turns[i].status.isEmpty { talk.turns[i].status = unfinished }          // 답하는 중에 꺼졌거나, 터미널에서 말을 보탰다
                 let long = (m["textAttachments"] as? [[String: Any]] ?? []).compactMap { $0["content"] as? String }          // 2,000자가 넘는 질문
-                talk.turns.append(.init(id: m["id"] as? String ?? "\(talk.turns.count)", question: Freebuff.asAsked((long + [text]).filter { !$0.isEmpty }.joined(separator: "\n"))))
+                let (asked, paths) = Attach.split((long + [text]).filter { !$0.isEmpty }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+                talk.turns.append(.init(id: m["id"] as? String ?? "\(talk.turns.count)", question: Freebuff.asAsked(asked), given: paths.map { WorkDir.of(.freebuff).appendingPathComponent($0) }))
                 talk.next = []; talk.done = false
                 continue
             }

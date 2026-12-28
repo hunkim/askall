@@ -4,6 +4,7 @@
 //   stress --quit solar|hermes    긴 명령을 실행하는 중에 앱을 닫기
 //   STRESS_DAUM=https://ai.daum.net/moai stress --daum      진짜 ai.daum.net에 짧은 질문 다섯 개. 이 주소를 정해 줄 때만 진짜 Daum에 닿는다
 //   stress --freebuff             진짜 freebuff에 질문 세 개. 앱에 보이는 대화를 적는다 (다른 곳에서 쓰는 중이면 가져오지 않는다)
+//   stress --files solar|hermes <질문> <파일> ...     파일을 붙여 묻고 답을 적는다
 //   stress --signin               SolarWorks 로그인 코드가 나오는지만 보고 취소한다
 import SwiftUI
 import WebKit
@@ -37,6 +38,11 @@ struct Stress {
                 model.solar.signIn(); try? await Task.sleep(for: .seconds(9)); print("코드:", model.solar.signInCode == nil ? "없음" : "나옴", "|", model.solar.status)
                 model.solar.cancelSignIn(); try? await Task.sleep(for: .seconds(1)); print("취소 뒤:", model.solar.signingIn, model.solar.signInCode ?? "없음", "|", model.solar.status)
             case "--talk": await talk(a[2] == "solar" ? model.solar : model.hermes, model)
+            case "--files":
+                let e = a[2] == "solar" ? model.solar : model.hermes, u = a.dropFirst(4).compactMap { try? Attach.copy(URL(fileURLWithPath: $0)).get() }
+                e.ask(a[3], files: Array(u)); let t0 = Date()
+                while e.phase == .running, Date().timeIntervalSince(t0) < 150 { try? await Task.sleep(for: .milliseconds(300)); await denyAll(model) }
+                print("[\(a[2])] \(u.map(\.lastPathComponent)) \(e.phase) \(Int(Date().timeIntervalSince(t0)))초 \(e.model) \(e.status)\n도구: \(e.tools.map(\.title))\n승인: \(denied)\n만든 파일: \(e.files.map(\.lastPathComponent))\n답: \(e.answer)")
             case "--quit": await quitTalk(a[2] == "solar" ? model.solar : model.hermes, a[2] == "solar" ? 3217 : 97)
             case "--freebuff": await freebuff(model.freebuff)
             case "--daum": await daumTalk(model.daum)

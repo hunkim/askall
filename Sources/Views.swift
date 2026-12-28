@@ -5,6 +5,7 @@ struct ContentView: View {
     @ObservedObject var model: AskModel
     @ObservedObject var updater: Updater
     @State private var dragStart: [CGFloat]?
+    @State private var over = false          // 파일을 끌고 창 위에 있다
 
     var body: some View {
         VStack(spacing: 0) {
@@ -16,6 +17,7 @@ struct ContentView: View {
             composer.padding(.horizontal, Board.edge).padding(.bottom, 18)
         }
         .background(LinearGradient(colors: [.canvasTop, .canvasBottom], startPoint: .top, endPoint: .bottom))
+        .onDrop(of: [.fileURL, .image], isTargeted: $over) { model.basket.drop($0) }          // 칸의 입력창 밖이면 어디에 놓아도 모두에게 묻는 입력창에 붙는다
         .disabled(updater.card != nil).accessibilityHidden(updater.card != nil)
         .overlay { UpdateCard(updater: updater) }
         .onChange(of: updater.card == nil) { if $1 { model.focusCount += 1 } }
@@ -35,7 +37,7 @@ struct ContentView: View {
             Color.clear.frame(width: 104, height: 37).overlay(alignment: .trailing) {
                 if model.talking { CapsuleButton("새 대화", "square.and.pencil", "모두 새 대화 (⌘N)", large: true, action: model.newChat) }
             }.padding(.bottom, 6)
-            AskField(hint: model.hint, text: $model.draft, running: model.running, focusCount: model.focusCount, send: model.send, stop: model.stop).frame(maxWidth: 780)
+            AskField(hint: model.hint, text: $model.draft, running: model.running, focusCount: model.focusCount, basket: model.basket, over: over, send: model.send, stop: model.stop).frame(maxWidth: 780)
             Color.clear.frame(width: 104, height: 1)
         }.frame(maxWidth: .infinity)
     }
@@ -169,6 +171,8 @@ struct AskField: View {
     let hint: String
     @Binding var text: String
     let running: Bool, focusCount: Int
+    @ObservedObject var basket: Basket
+    var attaches = true, over = false          // 둥둥이의 입력창에는 파일을 붙이지 않는다
     let send: () -> Void, stop: () -> Void
     @FocusState private var focused: Bool
     @State private var keys: Any?
@@ -182,26 +186,32 @@ struct AskField: View {
     }
 
     var body: some View {
-        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(hint, text: $text, axis: .vertical)
-                .textFieldStyle(.plain).font(.system(size: 17)).lineLimit(1...6).foregroundStyle(Color.ink).tint(Service.daum.tint)
-                .focused($focused).onSubmit(send).padding(.vertical, 8)
-            if running {
-                Button(action: stop) { RoundMark(symbol: "stop.fill", fill: .inset, mark: .ink, size: 12) }
-                    .buttonStyle(.plain).help("중지 (⌘.)").accessibilityLabel("중지")
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || basket.busy > 0
+        VStack(alignment: .leading, spacing: 2) {
+            if attaches, !basket.files.isEmpty || !basket.problem.isEmpty { BasketRow(basket: basket, daum: true).padding(.top, 6).padding(.trailing, 12) }
+            HStack(alignment: .bottom, spacing: 8) {
+                if attaches { ClipButton(size: 17, action: basket.choose).padding(.leading, -10).padding(.trailing, -4).padding(.bottom, 2) }
+                TextField(basket.files.isEmpty ? hint : "첨부한 파일에 대해 물어 보세요", text: $text, axis: .vertical)
+                    .textFieldStyle(.plain).font(.system(size: 17)).lineLimit(1...6).foregroundStyle(Color.ink).tint(Service.daum.tint)
+                    .focused($focused).onSubmit(send).padding(.vertical, 8)
+                if running {
+                    Button(action: stop) { RoundMark(symbol: "stop.fill", fill: .inset, mark: .ink, size: 12) }
+                        .buttonStyle(.plain).help("중지 (⌘.)").accessibilityLabel("중지")
+                }
+                Button(action: send) { RoundMark(symbol: "arrow.up", fill: empty ? .hairline.opacity(0.55) : .ink, mark: empty ? .inkSoft : .onInk, size: 15) }
+                    .buttonStyle(.plain).disabled(empty).help("보내기 (Enter)").accessibilityLabel("보내기")
             }
-            Button(action: send) { RoundMark(symbol: "arrow.up", fill: empty ? .hairline.opacity(0.55) : .ink, mark: empty ? .inkSoft : .onInk, size: 15) }
-                .buttonStyle(.plain).disabled(empty).help("보내기 (Enter)").accessibilityLabel("보내기")
         }
         .padding(.leading, 20).padding(.trailing, 8).padding(.vertical, 6)
         .background(Color.card, in: RoundedRectangle(cornerRadius: 25))
-        .overlay(RoundedRectangle(cornerRadius: 25).strokeBorder(Color.hairline))
+        .overlay(RoundedRectangle(cornerRadius: 25).strokeBorder(over ? Service.daum.tint : Color.hairline, lineWidth: over ? 2 : 1))
         .shadow(color: .black.opacity(0.10), radius: 14, y: 5)
         .contentShape(RoundedRectangle(cornerRadius: 25)).onTapGesture { typeHere($focused) }
         .onAppear { typeHere($focused); if keys == nil { keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: Self.shiftReturn) } }
         .onDisappear { if let k = keys { NSEvent.removeMonitor(k); keys = nil } }
         .onChange(of: focusCount) { typeHere($focused) }
+        .onChange(of: basket.files.count) { if $1 > $0 { typeHere($focused) } }
+        .modifier(PastesFiles(basket: basket, on: attaches, focused: $focused))
     }
 }
 
@@ -219,30 +229,44 @@ struct RoundMark: View {
 struct PaneField: View {
     let service: Service, running: Bool
     @ObservedObject var draft: Draft
-    let ask: (String) -> Void, stop: () -> Void
+    @ObservedObject var basket: Basket
+    let ask: (String, [URL]) -> Void, stop: () -> Void
     @FocusState private var focused: Bool
+    @State private var over = false
+
+    init(service: Service, running: Bool, draft: Draft, ask: @escaping (String, [URL]) -> Void, stop: @escaping () -> Void) {
+        self.service = service; self.running = running; self.draft = draft; basket = draft.basket; self.ask = ask; self.stop = stop
+    }
 
     private func send() {
         let q = AskModel.clean(draft.text)
-        guard !q.isEmpty else { return }
-        draft.text = ""; ask(q)
+        guard !q.isEmpty, basket.busy == 0 else { return }
+        draft.text = ""; ask(q, basket.take())
     }
 
     var body: some View {
-        let empty = draft.text.allSatisfy(\.isWhitespace), stops = running && empty
-        HStack(alignment: .bottom, spacing: 6) {
-            TextField("\(service.name)에만 물어보기", text: $draft.text, axis: .vertical)
-                .textFieldStyle(.plain).font(.system(size: 13)).lineLimit(1...4).foregroundStyle(Color.ink).tint(service.tint)
-                .focused($focused).onSubmit(send).padding(.vertical, 8)
-            Button(action: stops ? stop : send) {
-                RoundMark(symbol: stops ? "stop.fill" : "arrow.up", fill: stops ? .card : empty ? .clear : .ink, mark: stops ? .ink : empty ? .inkSoft.opacity(0.7) : .onInk, size: stops ? 9 : 11, width: 24)
+        let empty = draft.text.allSatisfy(\.isWhitespace) || basket.busy > 0, stops = running && empty
+        VStack(alignment: .leading, spacing: 0) {
+            if !basket.files.isEmpty || !basket.problem.isEmpty { BasketRow(basket: basket, daum: service == .daum).padding(.top, 8).padding(.leading, -5).padding(.trailing, 4) }
+            HStack(alignment: .bottom, spacing: 6) {
+                ClipButton(size: 13, action: basket.choose).padding(.leading, -7).padding(.trailing, -4).padding(.bottom, 3.5)
+                TextField(basket.files.isEmpty ? "\(service.name)에만 물어보기" : "첨부한 파일에 대해 물어보기", text: $draft.text, axis: .vertical)
+                    .textFieldStyle(.plain).font(.system(size: 13)).lineLimit(1...4).foregroundStyle(Color.ink).tint(service.tint)
+                    .focused($focused).onSubmit(send).padding(.vertical, 8)
+                Button(action: stops ? stop : send) {
+                    RoundMark(symbol: stops ? "stop.fill" : "arrow.up", fill: stops ? .card : empty ? .clear : .ink, mark: stops ? .ink : empty ? .inkSoft.opacity(0.7) : .onInk, size: stops ? 9 : 11, width: 24)
+                }
+                .buttonStyle(.plain).disabled(empty && !stops).padding(.vertical, 4)
+                .help(stops ? "\(service.name)만 중지" : "\(service.name)에만 보내기 (Enter)").accessibilityLabel(stops ? "\(service.name) 중지" : "\(service.name)에 보내기")
             }
-            .buttonStyle(.plain).disabled(empty && !stops).padding(.vertical, 4)
-            .help(stops ? "\(service.name)만 중지" : "\(service.name)에만 보내기 (Enter)").accessibilityLabel(stops ? "\(service.name) 중지" : "\(service.name)에 보내기")
         }
         .padding(.leading, 13).padding(.trailing, 5)
         .background(Color.inset, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(service.tint, lineWidth: over ? 2 : 0))
         .contentShape(RoundedRectangle(cornerRadius: 16)).onTapGesture { typeHere($focused) }
+        .onDrop(of: [.fileURL, .image], isTargeted: $over) { basket.drop($0) }
+        .onChange(of: basket.files.count) { if $1 > $0 { typeHere($focused) } }
+        .modifier(PastesFiles(basket: basket, on: true, focused: $focused))
         .onChange(of: draft.focusCount) { typeHere($focused) }
         .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 12)
     }
@@ -326,6 +350,7 @@ struct DaumPane: View {
                 }
                 WebPane(web: engine.web)
                     .overlay { if engine.offline { Notice(service: .daum, text: "Daum에 연결하지 못했습니다.\n인터넷 연결을 확인해 주세요.", button: "다시 시도", action: engine.start).background(Color.card) } }
+                if !engine.left.isEmpty { FootNote(text: "Daum이 받지 않는 파일은 빼고 물었습니다: \(engine.left)") { EmptyView() } }
                 PaneField(service: .daum, running: engine.busy, draft: draft, ask: engine.ask, stop: engine.stop)
             }
         }
@@ -373,7 +398,7 @@ struct FreebuffPane: View {
                     if let t = turns.last { TurnView(service: .freebuff, turn: t, busy: engine.busy) }
                     if !engine.busy, waiting.isEmpty, !engine.talk.next.isEmpty { Suggestions(items: engine.talk.next, pick: draft.add) }
                     ForEach(Array(waiting.enumerated()), id: \.offset) { i, q in
-                        QueuedQuestion(text: q, note: engine.state == .login ? "로그인하면 보냅니다" : "앞 답변이 끝나면 보냅니다") { engine.drop(i) }
+                        QueuedQuestion(text: q.text, files: q.files, note: engine.state == .login ? "로그인하면 보냅니다" : "앞 답변이 끝나면 보냅니다") { engine.drop(i) }
                     }
                 }
             }
@@ -471,7 +496,7 @@ struct AnswerPane: View {
                             Button(engine.signingIn ? "로그인 중…" : "로그인", action: engine.signIn).disabled(engine.signingIn)
                         }
                     }
-                    PaneField(service: service, running: engine.phase == .running, draft: draft, ask: { engine.ask($0) }, stop: engine.stop)
+                    PaneField(service: service, running: engine.phase == .running, draft: draft, ask: { engine.ask($0, files: $1) }, stop: engine.stop)
                 }
             }
         }
@@ -479,7 +504,7 @@ struct AnswerPane: View {
 
     @ViewBuilder private var now: some View {
         if let code = engine.signInCode { SignInCard(code: code, url: engine.signInURL, cancel: engine.cancelSignIn) }
-        if !engine.question.isEmpty { Bubble(text: engine.question) }
+        if !engine.question.isEmpty { Bubble(text: engine.question, files: engine.given) }
         if !engine.tools.isEmpty { ToolList(tools: engine.tools, tint: service.tint).id(engine.history.count) }
         AnswerBody(service: service, answer: engine.answer, files: engine.files)
         if !engine.status.isEmpty { StatusLine(text: engine.status, failed: engine.phase == .failed, busy: engine.phase == .running && engine.permissions.isEmpty) }
@@ -492,7 +517,7 @@ struct AnswerPane: View {
         ForEach(engine.permissions.prefix(1)) { p in PermissionCard(permission: p, left: engine.permissions.count - 1) { engine.reply(p, option: $0) }.padding(.bottom, 14).id("card" + p.id) }
         if engine.phase != .running { AnswerFoot(answer: engine.answer, elapsed: engine.elapsed) }
         ForEach(Array(engine.queued.enumerated()), id: \.offset) { i, q in
-            QueuedQuestion(text: q, note: engine.signingIn || engine.needsLogin ? "로그인하면 보냅니다" : engine.needsModel != nil ? "모델을 고르면 보냅니다" : "앞 답변이 끝나면 보냅니다") { if i < engine.queued.count { engine.queued.remove(at: i) } }
+            QueuedQuestion(text: q.text, files: q.files, note: engine.signingIn || engine.needsLogin ? "로그인하면 보냅니다" : engine.needsModel != nil ? "모델을 고르면 보냅니다" : "앞 답변이 끝나면 보냅니다") { if i < engine.queued.count { engine.queued.remove(at: i) } }
         }
     }
 }
@@ -541,7 +566,7 @@ struct TurnView: View, Equatable {
     static func == (a: Self, b: Self) -> Bool { a.turn == b.turn && a.busy == b.busy }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Bubble(text: turn.question)
+            Bubble(text: turn.question, files: turn.given)
             if !turn.tools.isEmpty { ToolList(tools: turn.tools, tint: service.tint) }
             AnswerBody(service: service, answer: turn.answer, files: turn.files)
             if !turn.status.isEmpty { StatusLine(text: turn.status, failed: turn.failed, busy: busy) }
@@ -552,10 +577,10 @@ struct TurnView: View, Equatable {
 
 /// 줄 서서 기다리는 질문
 struct QueuedQuestion: View {
-    let text: String, note: String, drop: () -> Void
+    let text: String, files: [URL], note: String, drop: () -> Void
     var body: some View {
         VStack(alignment: .trailing, spacing: 3) {
-            Bubble(text: text).opacity(0.55)
+            Bubble(text: text, files: files).opacity(0.55)
             HStack(spacing: 2) {
                 Text(note).font(.system(size: 11.5)).foregroundStyle(Color.inkSoft)
                 IconButton("xmark", "보내지 않기", action: drop)
@@ -566,7 +591,12 @@ struct QueuedQuestion: View {
 
 struct Bubble: View {
     let text: String
+    var files: [URL] = []
     var body: some View {
+        if !files.isEmpty {
+            VStack(alignment: .trailing, spacing: 5) { ForEach(files, id: \.self) { FileChip(url: $0) } }
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, -8)
+        }
         Text(text).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Color.onInk).textSelection(.enabled)
             .padding(.horizontal, 13).padding(.vertical, 8).background(Color.ink, in: RoundedRectangle(cornerRadius: 15))
             .padding(.leading, 30).frame(maxWidth: .infinity, alignment: .trailing)
